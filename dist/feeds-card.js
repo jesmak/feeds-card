@@ -1,4 +1,4 @@
-/*! feeds-card 1.1.0 | MIT License */
+/*! feeds-card 2.0.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -711,9 +711,8 @@ var c4 = e5(class extends i5 {
 });
 
 // src/const.ts
-var CARD_VERSION = "1.1.0";
+var CARD_VERSION = "2.0.0";
 var DEFAULT_ITEMS = 5;
-var DEFAULT_SCROLL_INDICATOR = "both";
 var SEEN_RATIO = 0.6;
 var SEEN_AFTER_MS = 1500;
 var SAVE_DELAY_MS = 1e3;
@@ -730,37 +729,486 @@ var FEED_COLORS = [
   "var(--indigo-color, #3f51b5)"
 ];
 
-// src/fade.ts
-var SCROLL_INDICATORS = ["both", "fade", "scrollbar"];
-function validScrollIndicator(config) {
-  return config.scroll_indicator === void 0 || config.scroll_indicator === null || SCROLL_INDICATORS.includes(config.scroll_indicator);
+// src/feeds.ts
+function feedConfigs(entities) {
+  const list = typeof entities === "string" ? [entities] : Array.isArray(entities) ? entities : [];
+  return list.map((entry) => typeof entry === "string" ? { entity: entry } : entry).filter((entry) => typeof entry?.entity === "string" && entry.entity !== "");
 }
-function scrollIndicator(config, fallback) {
-  return config.scroll_indicator ?? fallback;
+function feedSensors(hass, attribute = "entries") {
+  return Object.values(hass.states).filter(
+    (state) => !!state && state.entity_id.startsWith("sensor.") && Array.isArray(state.attributes[attribute])
+  ).map((state) => state.entity_id).sort();
 }
-function scrollIndicatorSchema(text2) {
+var text = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
+function parseTime(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1e3 : value;
+  }
+  const string = text(value);
+  if (!string) {
+    return void 0;
+  }
+  if (/^\d+(\.\d+)?$/.test(string)) {
+    return parseTime(Number(string));
+  }
+  if (!/(^|\D)\d{4}(\D|$)/.test(string)) {
+    return void 0;
+  }
+  const time = Date.parse(string);
+  return Number.isNaN(time) ? void 0 : time;
+}
+function webLink(link) {
+  try {
+    const protocol = link ? new URL(link).protocol : "";
+    return protocol === "http:" || protocol === "https:" ? link : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function readItems(state, attribute = "entries") {
+  const entries = state?.attributes[attribute];
+  if (!Array.isArray(entries)) {
+    return void 0;
+  }
+  const items = [];
+  const keys = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (entry === null || typeof entry !== "object") {
+      continue;
+    }
+    const fields = entry;
+    const raw = text(fields.link);
+    const title = text(fields.title) ?? raw;
+    const key = text(fields.id) ?? raw ?? title;
+    if (!title || !key || keys.has(key)) {
+      continue;
+    }
+    keys.add(key);
+    items.push({ key, title, link: webLink(raw), time: parseTime(fields.published) ?? parseTime(fields.updated) });
+  }
+  if (items.every((item) => item.time !== void 0)) {
+    items.sort((a3, b3) => b3.time - a3.time);
+  }
+  return items;
+}
+function keptSeen(stored, seen, current) {
+  const inFeed = new Set(current.map((item) => item.key));
+  const gone = stored.filter((key) => !inFeed.has(key));
+  return [...current.filter((item) => seen.has(item.key)).map((item) => item.key), ...gone].slice(0, SEEN_KEPT);
+}
+var THEME_COLORS = /* @__PURE__ */ new Set([
+  "primary",
+  "accent",
+  "disabled",
+  "red",
+  "pink",
+  "purple",
+  "deep-purple",
+  "indigo",
+  "blue",
+  "light-blue",
+  "cyan",
+  "teal",
+  "green",
+  "light-green",
+  "lime",
+  "yellow",
+  "amber",
+  "orange",
+  "deep-orange",
+  "brown",
+  "light-grey",
+  "grey",
+  "dark-grey",
+  "blue-grey",
+  "black",
+  "white"
+]);
+function cssColor(color) {
+  if (!color) {
+    return void 0;
+  }
+  return THEME_COLORS.has(color) ? `var(--${color}-color)` : color;
+}
+
+// src/list-size.ts
+var ROW_PX = 56;
+var ROW_GAP_PX = 8;
+var DEFAULT_LIST_ROWS = 4;
+var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step", "scroll_indicator"];
+function removedOptions(config) {
+  return REMOVED_OPTIONS.filter((name) => name in config);
+}
+function rowsHeight(rows) {
+  return rows * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX;
+}
+function rowsOf(height) {
+  return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_PX + ROW_GAP_PX)));
+}
+function validRows(config, minRows2) {
+  const rows = config.rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= minRows2;
+}
+function validHeight(config, minRows2) {
+  const height = config.height;
+  return height === void 0 || height === null || typeof height === "number" && height >= rowsHeight(minRows2);
+}
+function validListRows(config) {
+  const rows = config.list_rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= 1;
+}
+function layoutRows(config) {
+  return config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
+}
+function wholeRows(height) {
+  return rowsHeight(rowsOf(height));
+}
+function listHeight(config) {
+  return (config.list_rows ?? DEFAULT_LIST_ROWS) * (ROW_PX + ROW_GAP_PX);
+}
+function ownHeight(config) {
+  if (typeof config.rows === "number") {
+    return rowsHeight(config.rows);
+  }
+  return typeof config.height === "number" ? config.height : void 0;
+}
+function gridRows(config) {
+  const height = ownHeight(config);
+  return height === void 0 ? void 0 : rowsOf(height);
+}
+function heightStyle(config, layout) {
+  if (layout === "grid" && typeof layoutRows(config) === "number") {
+    return "height: 100%";
+  }
+  const height = ownHeight(config);
+  return height === void 0 ? "" : `height: ${height}px`;
+}
+function cardSize(config, rest = 2) {
+  const set = layoutRows(config);
+  const held = typeof set === "number" ? rowsHeight(set) : ownHeight(config);
+  return Math.ceil((held ?? wholeRows(listHeight(config) + rest * (ROW_PX + ROW_GAP_PX))) / 50);
+}
+function filledHeights(rest, list, most) {
+  const content = rest + Math.min(list, most);
+  const card = wholeRows(content - 0.01);
+  return list > most ? { card, list: most + card - content } : { card };
+}
+
+// src/localize/languages/en.json
+var en_default = {
+  common: {
+    name: "Feeds card",
+    description: "RSS and Atom feeds grouped into lists of their own",
+    invalid_configuration: "Invalid configuration. Give at least one feed sensor in entities.",
+    duplicate_entity: "The feed sensor {entity} is in entities twice. Remove one of them.",
+    invalid_mark: "Invalid marking. mark must be auto or manual.",
+    invalid_items: "Invalid number of items. items must be a positive whole number.",
+    invalid_group_look: "Invalid group_look. It must be panel or plain.",
+    invalid_scroll: "Invalid scroll. It must be section or list.",
+    removed_options: "These options are no longer in use, {options}. Remove them. The README's section on upgrading tells more.",
+    invalid_rows: "Invalid rows. It must be a whole number of at least {min}.",
+    invalid_height: "Invalid height. It must be a number of pixels, at least {min}.",
+    invalid_list_rows: "Invalid list_rows. It must be a whole number of at least 1.",
+    title: "Feeds",
+    unseen_section: "New",
+    unseen: "{n} new",
+    unseen_one: "1 new",
+    no_feeds: "No feeds yet. Add a feed sensor in the card's settings.",
+    nothing_new: "Nothing new",
+    nothing_new_latest: "Nothing new. Latest {date}",
+    count_unseen: "{n} \xB7 {unseen} new",
+    unavailable: "Unavailable",
+    no_entries: "The sensor has no feed entries.",
+    all_unseen: "All in the new list.",
+    no_items: "No items.",
+    more: "+ {n} more",
+    less: "Show less",
+    open_link: "Open",
+    mark_read: "Mark read",
+    mark_all: "Mark all read"
+  },
+  editor: {
+    title: "Title",
+    title_helper: "The card always has a title, with the number of new items beside it. Left empty, it is Feeds.",
+    icon: "Icon",
+    entities: "Feeds",
+    entities_helper: "Sensors with a feed's entries in an attribute. For example the sensors of the Feedparser integration.",
+    entity: "Sensor",
+    name: "Name",
+    name_helper: "Replaces the sensor's own name.",
+    color: "Colour",
+    mark: "Marking items seen",
+    mark_helper: "Opening an item's link marks it seen either way.",
+    mark_auto: "Automatically, once on screen",
+    mark_manual: "By hand, with a button",
+    items: "Items per feed",
+    items_helper: "The rest open from a line under them.",
+    attribute: "Attribute",
+    attribute_helper: "The sensor attribute that holds the entries.",
+    group_look: "Look of the feeds",
+    group_look_panel: "Panels",
+    group_look_plain: "Headings only",
+    scroll: "What scrolls",
+    scroll_helper: "When the card has less room than its content.",
+    scroll_section: "The open feed, under the headings",
+    scroll_list: "The whole list",
+    list_rows: "Greatest height of what scrolls, in rows",
+    list_rows_helper: "The rows are those of a sections view. Meant for a card whose height adjusts by itself. With this you can limit how tall the card gets."
+  }
+};
+
+// src/localize/languages/fi.json
+var fi_default = {
+  common: {
+    name: "Sy\xF6tekortti",
+    description: "RSS- ja Atom-sy\xF6tteet ryhmiteltyn\xE4 omina listoinaan",
+    invalid_configuration: "Virheelliset asetukset. Anna v\xE4hint\xE4\xE4n yksi sy\xF6tteen anturi kohdassa entities.",
+    duplicate_entity: "Sy\xF6tteen anturi {entity} on kohdassa entities kahdesti. Poista niist\xE4 toinen.",
+    invalid_mark: "Virheellinen merkint\xE4tapa. Merkint\xE4tavan (mark) on oltava auto tai manual.",
+    invalid_items: "Virheellinen m\xE4\xE4r\xE4. M\xE4\xE4r\xE4n (items) on oltava positiivinen kokonaisluku.",
+    invalid_group_look: "Virheellinen group_look. Sen on oltava panel tai plain.",
+    invalid_scroll: "Virheellinen scroll. Sen on oltava section tai list.",
+    removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
+    invalid_rows: "Virheellinen rows. Sen on oltava kokonaisluku, v\xE4hint\xE4\xE4n {min}.",
+    invalid_height: "Virheellinen height. Sen on oltava luku pikselein\xE4, v\xE4hint\xE4\xE4n {min}.",
+    invalid_list_rows: "Virheellinen list_rows. Sen on oltava kokonaisluku, v\xE4hint\xE4\xE4n 1.",
+    title: "Sy\xF6tteet",
+    unseen_section: "Uudet",
+    unseen: "{n} uutta",
+    unseen_one: "1 uusi",
+    no_feeds: "Ei viel\xE4 sy\xF6tteit\xE4. Lis\xE4\xE4 sy\xF6tteen anturi kortin asetuksista.",
+    nothing_new: "Ei uutta",
+    nothing_new_latest: "Ei uutta. Viimeisin {date}",
+    count_unseen: "{n} \xB7 {unseen} uutta",
+    unavailable: "Ei saatavilla",
+    no_entries: "Anturilla ei ole sy\xF6tteen merkint\xF6j\xE4.",
+    all_unseen: "Kaikki uusien listalla.",
+    no_items: "Ei merkint\xF6j\xE4.",
+    more: "+ {n} muuta",
+    less: "N\xE4yt\xE4 v\xE4hemm\xE4n",
+    open_link: "Avaa",
+    mark_read: "Merkitse luetuksi",
+    mark_all: "Merkitse kaikki luetuiksi"
+  },
+  editor: {
+    title: "Otsikko",
+    title_helper: "Kortilla on aina otsikko, jonka vieress\xE4 n\xE4kyy uusien merkint\xF6jen m\xE4\xE4r\xE4. Tyhj\xE4ksi j\xE4tettyn\xE4 otsikko on Sy\xF6tteet.",
+    icon: "Kuvake",
+    entities: "Sy\xF6tteet",
+    entities_helper: "Anturit, joiden attribuutissa on sy\xF6tteen merkinn\xE4t. Esimerkiksi Feedparser-integraation anturit.",
+    entity: "Anturi",
+    name: "Nimi",
+    name_helper: "Korvaa anturin oman nimen.",
+    color: "V\xE4ri",
+    mark: "Uusien merkitseminen n\xE4hdyiksi",
+    mark_helper: "Linkin avaaminen merkitsee n\xE4hdyksi kummassakin tavassa.",
+    mark_auto: "Automaattisesti, kun n\xE4kyy ruudulla",
+    mark_manual: "K\xE4sin, napista",
+    items: "Merkint\xF6j\xE4 sy\xF6tett\xE4 kohden",
+    items_helper: "Loput aukeavat niiden alla olevalta rivilt\xE4.",
+    attribute: "Attribuutti",
+    attribute_helper: "Anturin attribuutti, jossa merkinn\xE4t ovat.",
+    group_look: "Sy\xF6tteiden ulkoasu",
+    group_look_panel: "Paneelit",
+    group_look_plain: "Vain otsikot",
+    scroll: "Mik\xE4 vierii",
+    scroll_helper: "Kun kortissa on v\xE4hemm\xE4n tilaa kuin sis\xE4lt\xF6\xE4.",
+    scroll_section: "Avoin sy\xF6te otsikoiden alla",
+    scroll_list: "Koko lista",
+    list_rows: "Vieriv\xE4n osan suurin korkeus rivein\xE4",
+    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivik\xE4sitett\xE4. Tarkoitettu k\xE4ytett\xE4v\xE4ksi, kun kortin korkeus s\xE4\xE4tyy automaattisesti. T\xE4ll\xE4 asetuksella voit rajoittaa kortin enimm\xE4iskorkeutta."
+  }
+};
+
+// src/localize/localize.ts
+var FILES = { "./languages/en.json": en_default, "./languages/fi.json": fi_default };
+var LANGUAGES = Object.fromEntries(
+  Object.entries(FILES).map(([path, table]) => [path.replace(/^.*\/|\.json$/g, "").toLowerCase(), table])
+);
+var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
+function translate(language, key) {
+  for (const code of languageCodes(language)) {
+    const text2 = read(LANGUAGES[code], key);
+    if (text2 !== void 0) {
+      return text2;
+    }
+  }
+  return read(LANGUAGES.en, key) ?? key;
+}
+function languageCodes(language) {
+  const tag = (language ?? "en").trim().toLowerCase().replace(/_/g, "-");
+  const base = tag.split("-")[0];
+  return tag === base ? [base] : [tag, base];
+}
+function read(table, key) {
+  let value = table;
+  for (const part of key.split(".")) {
+    if (value === null || typeof value !== "object") {
+      return void 0;
+    }
+    value = value[part];
+  }
+  return typeof value === "string" ? value : void 0;
+}
+function browserLanguage() {
+  return document.documentElement.lang || navigator.language || "en";
+}
+
+// src/types.ts
+var GROUP_LOOKS = ["panel", "plain"];
+var SCROLL_MODES = ["section", "list"];
+
+// src/editor.ts
+var DEFAULTS = {
+  mark: "auto",
+  items: DEFAULT_ITEMS,
+  attribute: "entries",
+  group_look: "panel",
+  scroll: "section",
+  list_rows: DEFAULT_LIST_ROWS
+};
+function feedsSchema(hass, attribute, text2) {
   return [
+    { name: "title", selector: { text: {} } },
+    { name: "icon", selector: { icon: {} } },
     {
-      name: "scroll_indicator",
+      name: "entities",
+      required: true,
       selector: {
-        select: {
-          mode: "dropdown",
-          options: SCROLL_INDICATORS.map((value) => ({ value, label: text2(`editor.scroll_indicator_${value}`) }))
+        object: {
+          multiple: true,
+          label_field: "entity",
+          description_field: "name",
+          fields: {
+            entity: {
+              label: text2("editor.entity"),
+              required: true,
+              selector: { entity: { include_entities: feedSensors(hass, attribute) } }
+            },
+            name: { label: text2("editor.name"), description: text2("editor.name_helper"), selector: { text: {} } },
+            color: { label: text2("editor.color"), selector: { ui_color: {} } }
+          }
         }
       }
     }
   ];
 }
-function scrollIndicatorData(config, fallback) {
-  return { ...config, scroll_indicator: scrollIndicator(config, fallback) };
+function optionsSchema(text2) {
+  const select = (name, values) => ({
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text2(`editor.${name}_${value}`) })) } }
+  });
+  return [
+    select("mark", ["auto", "manual"]),
+    { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
+    { name: "attribute", selector: { text: {} } },
+    select("group_look", GROUP_LOOKS),
+    select("scroll", SCROLL_MODES),
+    { name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }
+  ];
 }
-function tidyScrollIndicator(config, fallback) {
-  const tidied = { ...config };
-  if (scrollIndicator(tidied, fallback) === fallback) {
-    delete tidied.scroll_indicator;
+function formData(config) {
+  const set = Object.fromEntries(Object.entries(config).filter(([, value]) => value != null));
+  return { ...DEFAULTS, ...set, entities: feedConfigs(config.entities) };
+}
+function compactFeeds(feeds) {
+  return feedConfigs(feeds).map((feed) => {
+    const entry = { entity: feed.entity };
+    if (feed.name) {
+      entry.name = feed.name;
+    }
+    if (feed.color) {
+      entry.color = feed.color;
+    }
+    return entry.name || entry.color ? entry : entry.entity;
+  });
+}
+function configFromForm(value) {
+  const config = { ...value };
+  config.entities = compactFeeds(config.entities ?? []);
+  for (const key of ["title", "icon"]) {
+    if (!config[key]) {
+      delete config[key];
+    }
   }
-  return tidied;
+  for (const [key, defaultValue] of Object.entries(DEFAULTS)) {
+    if (config[key] === defaultValue || config[key] === void 0 || config[key] === null || config[key] === "") {
+      delete config[key];
+    }
+  }
+  return config;
 }
+var FeedsCardEditor = class extends i4 {
+  constructor() {
+    super(...arguments);
+    this.config = { type: "custom:feeds-card", entities: [] };
+  }
+  setConfig(config) {
+    this.config = { ...config };
+  }
+  render() {
+    if (!this.hass) {
+      return A;
+    }
+    const data = formData(this.config);
+    return b2`
+            <ha-form
+                .hass=${this.hass}
+                .data=${data}
+                .schema=${feedsSchema(this.hass, this.config.attribute || "entries", (key) => this.text(key))}
+                .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
+                .computeHelper=${(entry) => this.helper(entry.name)}
+                @value-changed=${this.valueChanged}
+            ></ha-form>
+            <p class="helper">${this.text("editor.entities_helper")}</p>
+            <ha-form
+                .hass=${this.hass}
+                .data=${data}
+                .schema=${optionsSchema((key) => this.text(key))}
+                .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
+                .computeHelper=${(entry) => this.helper(entry.name)}
+                @value-changed=${this.valueChanged}
+            ></ha-form>
+        `;
+  }
+  static get styles() {
+    return i`
+            .helper {
+                margin: 8px 0 16px;
+                padding: 0 16px;
+                color: var(--secondary-text-color);
+                font-size: 12px;
+            }
+        `;
+  }
+  valueChanged(event) {
+    const config = configFromForm({ ...this.config, ...event.detail.value });
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+  }
+  text(key) {
+    return translate(this.language(), key);
+  }
+  helper(name) {
+    const key = `editor.${name}_helper`;
+    const helper = translate(this.language(), key);
+    return helper === key ? void 0 : helper;
+  }
+  language() {
+    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
+  }
+};
+__decorateClass([
+  n4({ attribute: false })
+], FeedsCardEditor.prototype, "hass", 2);
+__decorateClass([
+  r5()
+], FeedsCardEditor.prototype, "config", 2);
+FeedsCardEditor = __decorateClass([
+  t3("feeds-card-editor")
+], FeedsCardEditor);
+
+// src/fade.ts
 var fadeStyles = i`
     .fades {
         --fade-length: min(24px, 25%);
@@ -768,27 +1216,46 @@ var fadeStyles = i`
     }
 
     .fade-top {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
-        );
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
+            ),
+            linear-gradient(#000, #000);
     }
 
     .fade-bottom {
-        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px));
+        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px)), linear-gradient(#000, #000);
     }
 
     .fade-top.fade-bottom {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
-            #000 calc(100% - var(--fade-length, 24px)),
-            transparent
-        );
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
+                #000 calc(100% - var(--fade-length, 24px)),
+                transparent
+            ),
+            linear-gradient(#000, #000);
+    }
+
+    /*
+     * The fade stops short of the part's own scrollbar, which a second layer keeps whole. --look-bar is what the bar
+     * takes, from look.ts, and nothing in a card without it.
+     */
+    .fade-top,
+    .fade-bottom {
+        mask-size:
+            calc(100% - var(--look-bar, 0px)) 100%,
+            var(--look-bar, 0px) 100%;
+        mask-position:
+            0 0,
+            100% 0;
+        mask-repeat: no-repeat;
     }
 
     /* Over the card's own scrollbar style, whatever its selector. */
@@ -870,482 +1337,107 @@ var ScrollFade = class {
   }
 };
 
-// src/feeds.ts
-function feedConfigs(entities) {
-  const list = typeof entities === "string" ? [entities] : Array.isArray(entities) ? entities : [];
-  return list.map((entry) => typeof entry === "string" ? { entity: entry } : entry).filter((entry) => typeof entry?.entity === "string" && entry.entity !== "");
-}
-function feedSensors(hass, attribute = "entries") {
-  return Object.values(hass.states).filter(
-    (state) => !!state && state.entity_id.startsWith("sensor.") && Array.isArray(state.attributes[attribute])
-  ).map((state) => state.entity_id).sort();
-}
-var text = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
-function parseTime(value) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value < 1e12 ? value * 1e3 : value;
-  }
-  const string = text(value);
-  if (!string) {
-    return void 0;
-  }
-  if (/^\d+(\.\d+)?$/.test(string)) {
-    return parseTime(Number(string));
-  }
-  if (!/(^|\D)\d{4}(\D|$)/.test(string)) {
-    return void 0;
-  }
-  const time = Date.parse(string);
-  return Number.isNaN(time) ? void 0 : time;
-}
-function webLink(link) {
-  try {
-    const protocol = link ? new URL(link).protocol : "";
-    return protocol === "http:" || protocol === "https:" ? link : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function readItems(state, attribute = "entries") {
-  const entries = state?.attributes[attribute];
-  if (!Array.isArray(entries)) {
-    return void 0;
-  }
-  const items = [];
-  const keys = /* @__PURE__ */ new Set();
-  for (const entry of entries) {
-    if (entry === null || typeof entry !== "object") {
-      continue;
+// src/look.ts
+var lookHeader = /* @__PURE__ */ (() => i`
+    .look-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        min-width: 0;
     }
-    const fields = entry;
-    const raw = text(fields.link);
-    const title = text(fields.title) ?? raw;
-    const key = text(fields.id) ?? raw ?? title;
-    if (!title || !key || keys.has(key)) {
-      continue;
+
+    .look-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 20px;
+        line-height: 24px;
+        font-weight: 400;
+        color: var(--primary-text-color);
     }
-    keys.add(key);
-    items.push({ key, title, link: webLink(raw), time: parseTime(fields.published) ?? parseTime(fields.updated) });
-  }
-  if (items.every((item) => item.time !== void 0)) {
-    items.sort((a3, b3) => b3.time - a3.time);
-  }
-  return items;
-}
-function keptSeen(stored, seen, current) {
-  const inFeed = new Set(current.map((item) => item.key));
-  const gone = stored.filter((key) => !inFeed.has(key));
-  return [...current.filter((item) => seen.has(item.key)).map((item) => item.key), ...gone].slice(0, SEEN_KEPT);
-}
 
-// src/localize/languages/en.json
-var en_default = {
-  common: {
-    name: "Feeds card",
-    description: "RSS and Atom feeds, each a list of its own, with what you haven't seen first",
-    invalid_configuration: "Invalid configuration. Give at least one feed sensor in entities.",
-    invalid_mark: "Invalid marking. mark must be auto or manual.",
-    invalid_items: "Invalid number of items. items must be a positive whole number.",
-    invalid_height: "Invalid height. height and max_height must be positive numbers of pixels, and height_mode auto, fixed or max.",
-    invalid_row_step: "Invalid rounding. row_step must be full or half.",
-    invalid_scroll_indicator: "Invalid scroll_indicator. It must be both, fade or scrollbar.",
-    title: "Feeds",
-    unseen_section: "New",
-    unseen: "{n} new",
-    unseen_one: "1 new",
-    no_feeds: "No feeds yet. Add a feed sensor in the card's settings.",
-    nothing_new: "Nothing new",
-    nothing_new_latest: "Nothing new. Latest {date}",
-    count_unseen: "{n} \xB7 {unseen} new",
-    unavailable: "Unavailable",
-    no_entries: "The sensor has no feed entries.",
-    all_unseen: "All in the new list.",
-    no_items: "No items.",
-    show_all: "Show all {n}",
-    show_less: "Show less",
-    mark_read: "Mark read",
-    mark_all: "Mark all read"
-  },
-  editor: {
-    title: "Title",
-    title_helper: "The card always has a title, with the number of new items beside it. Left empty, it is Feeds.",
-    icon: "Icon",
-    entities: "Feeds",
-    entities_helper: "Sensors with a feed's entries in an attribute, such as those of the Feedparser integration.",
-    entity: "Sensor",
-    name: "Name",
-    name_helper: "Replaces the sensor's own name.",
-    color: "Colour",
-    color_helper: "Any CSS colour, such as #d08770 or var(--red-color).",
-    mark: "Marking items seen",
-    mark_helper: "Opening an item's link marks it seen either way.",
-    mark_auto: "Automatically, once on screen",
-    mark_manual: "By hand, with a button",
-    items: "Items per feed",
-    items_helper: "The rest are behind Show all.",
-    attribute: "Attribute",
-    attribute_helper: "The sensor attribute that holds the entries.",
-    row_step: "Rounding in a sections view",
-    row_step_helper: "With automatic row height, the card's height is rounded up to whole rows, or to half rows to save space.",
-    row_step_full: "Whole rows",
-    row_step_half: "Half rows",
-    scroll_indicator: "Scrolling",
-    scroll_indicator_helper: "Shown when the card's height is limited and its content doesn't all fit",
-    scroll_indicator_both: "Faded edge and scrollbar",
-    scroll_indicator_fade: "Faded edge",
-    scroll_indicator_scrollbar: "Scrollbar"
-  }
-};
-
-// src/localize/languages/fi.json
-var fi_default = {
-  common: {
-    name: "Sy\xF6tekortti",
-    description: "RSS- ja Atom-sy\xF6tteet omina listoinaan, n\xE4kem\xE4tt\xF6m\xE4t ensimm\xE4isen\xE4",
-    invalid_configuration: "Virheelliset asetukset. Anna v\xE4hint\xE4\xE4n yksi sy\xF6tteen sensori kohdassa entities.",
-    invalid_mark: "Virheellinen merkint\xE4tapa. Merkint\xE4tavan (mark) on oltava auto tai manual.",
-    invalid_items: "Virheellinen m\xE4\xE4r\xE4. M\xE4\xE4r\xE4n (items) on oltava positiivinen kokonaisluku.",
-    invalid_height: "Virheellinen korkeus. Korkeuksien (height ja max_height) on oltava positiivisia lukuja pikselein\xE4, ja korkeustilan (height_mode) auto, fixed tai max.",
-    invalid_row_step: "Virheellinen py\xF6ristys. Py\xF6ristyksen (row_step) on oltava full tai half.",
-    invalid_scroll_indicator: "Virheellinen scroll_indicator. Sen on oltava both, fade tai scrollbar.",
-    title: "Sy\xF6tteet",
-    unseen_section: "Uudet",
-    unseen: "{n} uutta",
-    unseen_one: "1 uusi",
-    no_feeds: "Ei viel\xE4 sy\xF6tteit\xE4. Lis\xE4\xE4 sy\xF6tteen sensori kortin asetuksista.",
-    nothing_new: "Ei uutta",
-    nothing_new_latest: "Ei uutta. Viimeisin {date}",
-    count_unseen: "{n} \xB7 {unseen} uutta",
-    unavailable: "Ei saatavilla",
-    no_entries: "Sensorilla ei ole sy\xF6tteen merkint\xF6j\xE4.",
-    all_unseen: "Kaikki uusien listalla.",
-    no_items: "Ei merkint\xF6j\xE4.",
-    show_all: "N\xE4yt\xE4 kaikki {n}",
-    show_less: "N\xE4yt\xE4 v\xE4hemm\xE4n",
-    mark_read: "Merkitse luetuksi",
-    mark_all: "Merkitse kaikki luetuiksi"
-  },
-  editor: {
-    title: "Otsikko",
-    title_helper: "Kortilla on aina otsikko, jonka vieress\xE4 n\xE4kyy uusien m\xE4\xE4r\xE4. Tyhj\xE4n\xE4 otsikko on Sy\xF6tteet.",
-    icon: "Kuvake",
-    entities: "Sy\xF6tteet",
-    entities_helper: "Sensorit, joiden attribuutissa on sy\xF6tteen merkinn\xE4t, kuten Feedparser-integraation sensorit.",
-    entity: "Sensori",
-    name: "Nimi",
-    name_helper: "Korvaa sensorin oman nimen.",
-    color: "V\xE4ri",
-    color_helper: "Mik\xE4 tahansa CSS-v\xE4ri, esimerkiksi #d08770 tai var(--red-color).",
-    mark: "Uusien merkitseminen n\xE4hdyiksi",
-    mark_helper: "Linkin avaaminen merkitsee n\xE4hdyksi kummassakin tavassa.",
-    mark_auto: "Automaattisesti, kun n\xE4kyy ruudulla",
-    mark_manual: "K\xE4sin, napista",
-    items: "Merkint\xF6j\xE4 sy\xF6tett\xE4 kohden",
-    items_helper: "Loput ovat N\xE4yt\xE4 kaikki -napin takana.",
-    attribute: "Attribuutti",
-    attribute_helper: "Sensorin attribuutti, jossa merkinn\xE4t ovat.",
-    row_step: "Py\xF6ristys osioihin jaetussa n\xE4kym\xE4ss\xE4",
-    row_step_helper: "Automaattisella rivikorkeudella kortin korkeus py\xF6ristet\xE4\xE4n yl\xF6sp\xE4in kokonaisiin riveihin, tai tilan s\xE4\xE4st\xE4miseksi puolikkaisiin riveihin.",
-    row_step_full: "Kokonaisiin riveihin",
-    row_step_half: "Puolikkaisiin riveihin",
-    scroll_indicator: "Vieritys",
-    scroll_indicator_helper: "N\xE4kyy, kun kortin korkeus on rajattu eik\xE4 koko sis\xE4lt\xF6 mahdu siihen",
-    scroll_indicator_both: "H\xE4ivytetty reuna ja vierityspalkki",
-    scroll_indicator_fade: "H\xE4ivytetty reuna",
-    scroll_indicator_scrollbar: "Vierityspalkki"
-  }
-};
-
-// src/localize/localize.ts
-var FILES = { "./languages/en.json": en_default, "./languages/fi.json": fi_default };
-var LANGUAGES = Object.fromEntries(
-  Object.entries(FILES).map(([path, table]) => [path.replace(/^.*\/|\.json$/g, "").toLowerCase(), table])
-);
-var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
-function translate(language, key) {
-  for (const code of languageCodes(language)) {
-    const text2 = read(LANGUAGES[code], key);
-    if (text2 !== void 0) {
-      return text2;
+    /* Flex boxes without a line height: an inline icon's line box sits it below the disc's centre. */
+    .look-disc {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--look-state, var(--secondary-text-color)) 16%, transparent);
+        color: var(--look-state, var(--state-icon-color, var(--secondary-text-color)));
+        --mdc-icon-size: 20px;
     }
-  }
-  return read(LANGUAGES.en, key) ?? key;
-}
-function languageCodes(language) {
-  const tag = (language ?? "en").trim().toLowerCase().replace(/_/g, "-");
-  const base = tag.split("-")[0];
-  return tag === base ? [base] : [tag, base];
-}
-function read(table, key) {
-  let value = table;
-  for (const part of key.split(".")) {
-    if (value === null || typeof value !== "object") {
-      return void 0;
+
+    .look-disc ha-icon {
+        display: flex;
     }
-    value = value[part];
-  }
-  return typeof value === "string" ? value : void 0;
-}
-function browserLanguage() {
-  return document.documentElement.lang || navigator.language || "en";
-}
 
-// src/height.ts
-var HEIGHT_MODES = ["auto", "fixed", "max"];
-var pixels = (value) => value == null || typeof value === "number" && Number.isFinite(value) && value > 0;
-function validHeight(config) {
-  return (config.height_mode == null || HEIGHT_MODES.includes(config.height_mode)) && pixels(config.height) && pixels(config.max_height);
-}
-function heightMode(config) {
-  return config.height_mode ?? (config.height ? "fixed" : config.max_height ? "max" : "auto");
-}
-var ROW_HEIGHT = 56;
-var ROW_GAP = 8;
-function heightStyle(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout === "grid" && typeof rows === "number") {
-    return "height: 100%";
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return `height: ${Math.max(config.height, minimum)}px`;
-  }
-  return mode === "max" && config.max_height ? `max-height: ${Math.max(config.max_height, minimum)}px` : "";
-}
-function gridMinRows(minimum) {
-  return Math.max(1, Math.ceil((minimum + ROW_GAP) / (ROW_HEIGHT + ROW_GAP)));
-}
-function heightCardSize(config, content, minimum = 0) {
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return Math.max(1, Math.round(Math.max(config.height, minimum) / 50));
-  }
-  return mode === "max" && config.max_height ? Math.max(1, Math.min(content, Math.round(Math.max(config.max_height, minimum) / 50))) : content;
-}
-
-// src/rows.ts
-var ROW_STEPS = ["full", "half"];
-var ROW_PX = 64;
-var ROW_GAP_PX = 8;
-function validRowStep(config) {
-  return config.row_step === void 0 || config.row_step === null || ROW_STEPS.includes(config.row_step);
-}
-var step = (config) => config.row_step === "half" ? ROW_PX / 2 : ROW_PX;
-var SLACK_PX = 0.01;
-function drawnScale(card) {
-  const layout = Number.parseFloat(getComputedStyle(card).width) || 0;
-  const drawn = card.getBoundingClientRect().width;
-  return layout > 0 && drawn > 0 ? drawn / layout : 1;
-}
-function filledHeight(content, config, limit = Infinity) {
-  return Math.min(Math.max(1, Math.ceil((content - SLACK_PX + ROW_GAP_PX) / step(config))) * step(config) - ROW_GAP_PX, limit);
-}
-function spareRoom(filled, content) {
-  return Math.max(0, Math.floor(filled - content + SLACK_PX));
-}
-function heldSpare(held, content) {
-  const spare = spareRoom(held, content);
-  return spare < ROW_PX ? spare : 0;
-}
-function fillLimit(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout !== "grid" || typeof rows === "number") {
-    return 0;
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return 0;
-  }
-  if (mode !== "max" || !config.max_height) {
-    return Infinity;
-  }
-  const down = Math.floor((config.max_height + ROW_GAP_PX) / step(config)) * step(config) - ROW_GAP_PX;
-  return Math.max(down, filledHeight(minimum, config));
-}
-function filledStyle(config, layout, minimum, filled) {
-  const limit = fillLimit(config, layout, minimum);
-  if (!limit) {
-    return heightStyle(config, layout, minimum);
-  }
-  return [limit < Infinity && `max-height: ${limit}px`, filled && `min-height: ${filled}px`].filter(Boolean).join("; ");
-}
-function rowStepSchema(config, text2) {
-  if (heightMode(config) === "fixed" && config.height) {
-    return [];
-  }
-  return [
-    {
-      name: "row_step",
-      selector: {
-        select: { mode: "dropdown", options: ROW_STEPS.map((value) => ({ value, label: text2(`editor.row_step_${value}`) })) }
-      }
+    /* The title's 24 px line ends 4 px above the row's end, so this line starts 2 px under it. */
+    .look-sub {
+        flex: none;
+        min-width: 0;
+        margin-top: -2px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--secondary-text-color);
     }
-  ];
-}
-function rowStepData(config) {
-  return { ...config, row_step: config.row_step ?? "full" };
-}
-function tidyRowStep(config) {
-  const tidied = { ...config };
-  if (tidied.row_step !== "half" || heightMode(tidied) === "fixed" && tidied.height) {
-    delete tidied.row_step;
-  }
-  return tidied;
-}
 
-// src/editor.ts
-var DEFAULTS = { mark: "auto", items: DEFAULT_ITEMS, attribute: "entries" };
-function feedsSchema(hass, attribute, text2) {
-  return [
-    {
-      type: "grid",
-      name: "",
-      schema: [
-        { name: "title", selector: { text: {} } },
-        { name: "icon", selector: { icon: {} } }
-      ]
-    },
-    {
-      name: "entities",
-      required: true,
-      selector: {
-        object: {
-          multiple: true,
-          label_field: "entity",
-          description_field: "name",
-          fields: {
-            entity: {
-              label: text2("editor.entity"),
-              required: true,
-              selector: { entity: { include_entities: feedSensors(hass, attribute) } }
-            },
-            name: { label: text2("editor.name"), description: text2("editor.name_helper"), selector: { text: {} } },
-            color: { label: text2("editor.color"), description: text2("editor.color_helper"), selector: { text: {} } }
-          }
+    /* Indented to the title: the disc and the gap. */
+    .look-header:has(.look-disc) + .look-sub {
+        padding-inline-start: 40px;
+    }
+`)();
+var lookScroll = /* @__PURE__ */ (() => i`
+    .look-scroll {
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        scrollbar-color: auto;
+        margin-inline-end: calc((var(--look-pad, 16px) + var(--look-bar, 0px)) / -2);
+        padding-inline-end: max(0px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+    }
+
+    .look-scroll::-webkit-scrollbar {
+        width: 4px;
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb:hover {
+        background: var(--secondary-text-color);
+    }
+
+    /* While a fold slides, set by the card on an ancestor, the thumb would change size on every frame. */
+    .look-sliding .look-scroll::-webkit-scrollbar-thumb {
+        background: transparent;
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .look-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--secondary-text-color) 45%, transparent) transparent;
         }
-      }
     }
-  ];
+`)();
+function markBar(host, scroller) {
+  host.style.setProperty("--look-bar", `${scroller ? scroller.offsetWidth - scroller.clientWidth : 0}px`);
 }
-function optionsSchema(config, text2) {
-  return [
-    {
-      name: "mark",
-      selector: {
-        select: { mode: "dropdown", options: ["auto", "manual"].map((value) => ({ value, label: text2(`editor.mark_${value}`) })) }
-      }
-    },
-    {
-      type: "grid",
-      name: "",
-      schema: [
-        { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
-        { name: "attribute", selector: { text: {} } }
-      ]
-    },
-    ...rowStepSchema(config, text2),
-    ...scrollIndicatorSchema(text2)
-  ];
+function revealIn(scroller, first, last) {
+  const box = scroller.getBoundingClientRect();
+  const down = Math.min(last.getBoundingClientRect().bottom - box.bottom, first.getBoundingClientRect().top - box.top);
+  if (down > 0) {
+    scroller.scrollBy({ top: down, behavior: "smooth" });
+  }
 }
-function formData(config) {
-  const set = Object.fromEntries(Object.entries(config).filter(([, value]) => value != null));
-  return { ...DEFAULTS, ...set, entities: feedConfigs(config.entities) };
-}
-function compactFeeds(feeds) {
-  return feedConfigs(feeds).map((feed) => {
-    const entry = { entity: feed.entity };
-    if (feed.name) {
-      entry.name = feed.name;
-    }
-    if (feed.color) {
-      entry.color = feed.color;
-    }
-    return entry.name || entry.color ? entry : entry.entity;
-  });
-}
-function configFromForm(value) {
-  const config = tidyScrollIndicator(tidyRowStep(value), DEFAULT_SCROLL_INDICATOR);
-  config.entities = compactFeeds(config.entities ?? []);
-  for (const key of ["title", "icon"]) {
-    if (!config[key]) {
-      delete config[key];
-    }
-  }
-  for (const [key, defaultValue] of Object.entries(DEFAULTS)) {
-    if (config[key] === defaultValue || config[key] === void 0 || config[key] === null || config[key] === "") {
-      delete config[key];
-    }
-  }
-  return config;
-}
-var FeedsCardEditor = class extends i4 {
-  constructor() {
-    super(...arguments);
-    this.config = { type: "custom:feeds-card", entities: [] };
-  }
-  setConfig(config) {
-    this.config = { ...config };
-  }
-  render() {
-    if (!this.hass) {
-      return A;
-    }
-    const data = formData(scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR));
-    return b2`
-            <ha-form
-                .hass=${this.hass}
-                .data=${data}
-                .schema=${feedsSchema(this.hass, this.config.attribute || "entries", (key) => this.text(key))}
-                .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-            <p class="helper">${this.text("editor.entities_helper")}</p>
-            <ha-form
-                .hass=${this.hass}
-                .data=${data}
-                .schema=${optionsSchema(this.config, (key) => this.text(key))}
-                .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
-  }
-  static get styles() {
-    return i`
-            .helper {
-                margin: 8px 0 16px;
-                padding: 0 16px;
-                color: var(--secondary-text-color);
-                font-size: 12px;
-            }
-        `;
-  }
-  valueChanged(event) {
-    const config = configFromForm({ ...this.config, ...event.detail.value });
-    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
-  helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
-  }
-  language() {
-    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-  }
-};
-__decorateClass([
-  n4({ attribute: false })
-], FeedsCardEditor.prototype, "hass", 2);
-__decorateClass([
-  r5()
-], FeedsCardEditor.prototype, "config", 2);
-FeedsCardEditor = __decorateClass([
-  t3("feeds-card-editor")
-], FeedsCardEditor);
 
 // src/seen.ts
 var SeenStore = class {
@@ -1451,52 +1543,35 @@ var SeenStore = class {
 // src/feeds-card.ts
 var UNSEEN = "unseen";
 var NONE = "none";
-var LIST_TOP_PX = 6;
+var CARD_EDGES_PX = 34;
 var HEADER_PX = 44;
-var LINE_PX = 41;
-var BORDER_PX = 2;
-var FIRST_ITEM_PX = [
-  [350, 67],
-  [284, 87],
-  [252, 107],
-  [222, 126],
-  [194, 146],
-  [164, 224],
-  [0, 577]
-];
-var SECTION_ROOM_PX = 10;
+var HEADING_PX = 40;
+var PANEL_GAP_PX = 10;
+var ITEM_PX = 50;
+var NARROW_PX = 400;
 var px = (value) => parseFloat(value) || 0;
-var CARD_PARTS = [".hd", ".list"].map((part) => `:scope > ${part}`).join(", ");
-function listEndHeight(list, scale = 1) {
-  const style = getComputedStyle(list);
-  let height = px(style.paddingTop) + px(style.paddingBottom);
-  for (const child of list.children) {
-    const part = child;
-    const partStyle = getComputedStyle(part);
-    const margins = px(partStyle.marginTop) + px(partStyle.marginBottom);
-    if (!part.classList.contains("fold")) {
-      height += margins + part.getBoundingClientRect().height / scale;
-      continue;
-    }
-    const inner = part.firstElementChild;
-    const content = inner?.firstElementChild;
-    const last = content?.lastElementChild;
-    if (!part.classList.contains("open") || !content || !last) {
-      continue;
-    }
-    const contentStyle = getComputedStyle(content);
-    height += margins + (last.getBoundingClientRect().bottom - content.getBoundingClientRect().top) / scale + px(getComputedStyle(last).marginBottom) + px(contentStyle.paddingBottom);
+function minRows(config) {
+  const sections = feedConfigs(config.entities).length + 1;
+  const height = CARD_EDGES_PX + HEADER_PX + sections * HEADING_PX + (sections - 1) * PANEL_GAP_PX + ITEM_PX;
+  let rows = 1;
+  while (rowsHeight(rows) < height) {
+    rows++;
   }
-  return height;
+  return rows;
+}
+function slideLeft(part) {
+  return [...part.querySelectorAll(".fold")].filter((fold) => !fold.parentElement?.closest(".fold:not(.open)")).reduce((sum, fold) => {
+    const full = fold.classList.contains("open") ? fold.firstElementChild?.scrollHeight ?? 0 : 0;
+    return sum + full - fold.getBoundingClientRect().height;
+  }, 0);
 }
 var FeedsCard = class extends i4 {
   constructor() {
     super();
     this.showAll = /* @__PURE__ */ new Set();
     this.sliding = false;
-    this.filled = 0;
-    this.spare = 0;
-    this.width = 0;
+    this.narrow = false;
+    this.cramped = false;
     this.feeds = [];
     this.unseen = [];
     this.hadUnseen = false;
@@ -1504,18 +1579,24 @@ var FeedsCard = class extends i4 {
     this.loaded = /* @__PURE__ */ new Map();
     this.store = new SeenStore(() => this.requestUpdate());
     this.seenTimers = /* @__PURE__ */ new Map();
+    /** Marks every unseen item seen and empties the list, in the automatic mode too, where a seen item otherwise stays in it. */
     this.markAll = () => {
       for (const feed of this.feeds) {
         const keys = this.unseen.filter((u5) => u5.feed === feed).map((u5) => u5.item.key);
         if (keys.length > 0) {
+          this.loaded.delete(feed.entity);
           this.markSeen(feed, keys);
         }
       }
     };
+    /** A fold that has slid open is scrolled into view. */
     this.slid = (event) => {
       const fold = event.target;
       if (event.propertyName !== "grid-template-rows" || !fold.classList?.contains("fold")) {
         return;
+      }
+      if (fold.classList.contains("open")) {
+        this.reveal(fold);
       }
       const moving = [...this.renderRoot.querySelectorAll(".fold")].some((f3) => f3 !== fold && (f3.getAnimations?.().length ?? 0) > 0);
       if (!moving) {
@@ -1525,8 +1606,8 @@ var FeedsCard = class extends i4 {
     };
     new ScrollFade(
       this,
-      () => this.heightStyle() ? this.renderRoot.querySelectorAll(".fold.open .scroll") : [],
-      () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR)
+      () => this.renderRoot.querySelectorAll(".list.look-scroll, .sect.open > .fold .body.look-scroll"),
+      () => this.config?.hide_scrollbar ? "fade" : "both"
     );
   }
   static getConfigElement() {
@@ -1536,51 +1617,65 @@ var FeedsCard = class extends i4 {
     return { entities: hass ? feedSensors(hass).slice(0, 2) : [] };
   }
   setConfig(config) {
+    const error = (key, values = {}) => new Error(
+      Object.entries(values).reduce(
+        (text2, [name, value]) => text2.replaceAll(`{${name}}`, String(value)),
+        translate(browserLanguage(), key)
+      )
+    );
     const empty = Array.isArray(config?.entities) && config.entities.length === 0;
     if (!config || !empty && feedConfigs(config.entities).length === 0) {
-      throw new Error(translate(browserLanguage(), "common.invalid_configuration"));
+      throw error("common.invalid_configuration");
+    }
+    const entities = feedConfigs(config.entities).map((feed) => feed.entity);
+    const twice = entities.find((entity, index) => entities.indexOf(entity) !== index);
+    if (twice) {
+      throw error("common.duplicate_entity", { entity: twice });
+    }
+    const removed = removedOptions(config);
+    if (removed.length > 0) {
+      throw error("common.removed_options", { options: removed.join(", ") });
     }
     if (config.mark != null && config.mark !== "auto" && config.mark !== "manual") {
-      throw new Error(translate(browserLanguage(), "common.invalid_mark"));
+      throw error("common.invalid_mark");
     }
     if (config.items != null && !(Number.isInteger(config.items) && config.items > 0)) {
-      throw new Error(translate(browserLanguage(), "common.invalid_items"));
+      throw error("common.invalid_items");
     }
-    if (!validHeight(config)) {
-      throw new Error(translate(browserLanguage(), "common.invalid_height"));
+    if (config.group_look != null && !GROUP_LOOKS.includes(config.group_look)) {
+      throw error("common.invalid_group_look");
     }
-    if (!validRowStep(config)) {
-      throw new Error(translate(browserLanguage(), "common.invalid_row_step"));
+    if (config.scroll != null && !SCROLL_MODES.includes(config.scroll)) {
+      throw error("common.invalid_scroll");
     }
-    if (!validScrollIndicator(config)) {
-      throw new Error(translate(browserLanguage(), "common.invalid_scroll_indicator"));
+    const least = minRows(config);
+    if (!validRows(config, least)) {
+      throw error("common.invalid_rows", { min: least });
+    }
+    if (!validHeight(config, least)) {
+      throw error("common.invalid_height", { min: rowsHeight(least) });
+    }
+    if (!validListRows(config)) {
+      throw error("common.invalid_list_rows");
     }
     this.config = config;
   }
   getCardSize() {
-    return heightCardSize(this.config ?? {}, 1 + this.lineCount() + Math.min(this.unseen.length, 4), this.minimumHeight());
-  }
-  getGridOptions() {
-    return { columns: 12, min_columns: 9, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
-  }
-  /** One line for the unseen list, whether it has items or says there are none, and one per feed. */
-  lineCount() {
-    return 1 + feedConfigs(this.config?.entities).length;
+    return cardSize(this.config ?? {});
   }
   /**
-   * Held to a height, the header, every section line and the first item of the open section still fit, at any width the
-   * card's 9 columns or more allow, or at its measured width if narrower. From the config and the width, never the data.
+   * With no rows or height of its own the card follows its content, which the layout tab calls automatic. Below 9
+   * columns a title has too little room beside its date and its buttons.
    */
-  minimumHeight() {
-    const width = this.width || Infinity;
-    const firstItem = FIRST_ITEM_PX.find(([least]) => width >= least)[1];
-    return HEADER_PX + LIST_TOP_PX + this.lineCount() * LINE_PX + firstItem + SECTION_ROOM_PX + BORDER_PX;
-  }
-  heightStyle() {
-    return heightStyle(this.config ?? {}, this.layout, this.minimumHeight());
+  getGridOptions() {
+    const rows = gridRows(this.config ?? {});
+    return { columns: 12, min_columns: 9, min_rows: minRows(this.config ?? { entities: [] }), ...rows === void 0 ? {} : { rows } };
   }
   mode() {
     return this.config?.mark === "manual" ? "manual" : "auto";
+  }
+  scrollMode() {
+    return this.cramped ? "list" : this.config?.scroll ?? "section";
   }
   connectedCallback() {
     super.connectedCallback();
@@ -1637,7 +1732,7 @@ var FeedsCard = class extends i4 {
       return {
         entity: c5.entity,
         name,
-        color: c5.color || FEED_COLORS[index % FEED_COLORS.length],
+        color: cssColor(c5.color) ?? FEED_COLORS[index % FEED_COLORS.length],
         items: readItems(state, this.config?.attribute)
       };
     });
@@ -1708,108 +1803,129 @@ var FeedsCard = class extends i4 {
     }
     const open = this.openSection();
     const title = this.config.title || this.text("common.title");
-    const count = this.unseen.length === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: this.unseen.length });
+    const fresh = this.unseen.filter((u5) => !u5.seen).length;
+    const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
+    const quiet = this.unseen.length === 0 && this.feeds.length > 0 ? this.nothingNew() : void 0;
+    const list = ["list", this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
+    if (this.scrollMode() === "list") {
+      list.push("look-scroll");
+    }
     return b2`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                <div class="hd">
-                    ${this.config.icon ? b2`<ha-icon class="hd-icon" icon=${this.config.icon}></ha-icon>` : A}
-                    <div class="hd-title" title=${title}>${title}</div>
-                    ${this.unseen.length > 0 ? b2`<span class="pill">${count}</span>` : A}
+                <div class="look-header">
+                    ${this.config.icon ? b2`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : A}
+                    <div class="look-title" title=${title}>${title}</div>
+                    ${fresh > 0 ? b2`<span class="pill">${count}</span>` : A}
                 </div>
-                <div class="list">
-                    ${this.unseen.length > 0 ? b2`${this.unseenLine(open === UNSEEN)}
-                              ${this.fold(
-      open === UNSEEN,
-      b2`<div class="scroll">
-                                      ${c4(
-        this.unseen,
-        (u5) => `${u5.feed.entity} ${u5.item.key}`,
-        (u5) => this.itemRow(u5.feed, u5.item, { from: true, seen: u5.seen })
-      )}
-                                  </div>`
-    )}` : this.feeds.length === 0 ? b2`<div class="line none"><span class="label">${this.text("common.no_feeds")}</span></div>` : this.nothingNew()}
-                    ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
-                </div>
+                ${quiet ? b2`<div class="look-sub" title=${quiet}>${quiet}</div>` : A}
+                ${this.feeds.length === 0 ? b2`<div class="empty none">${this.text("common.no_feeds")}</div>` : b2`<div class=${list.join(" ")}>
+                              ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : A}
+                              ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
+                          </div>`}
             </ha-card>
         `;
   }
-  unseenLine(isOpen) {
+  /** A section's content, which is what scrolls when only the open section does. */
+  body(content) {
+    return b2`<div class="body ${this.scrollMode() === "section" ? "look-scroll" : ""}">${content}</div>`;
+  }
+  unseenSection(isOpen) {
     const label = this.text("common.unseen_section");
-    const markAll = this.mode() === "manual" ? b2`<button class="mark-all" @click=${this.markAll}>${this.text("common.mark_all")}</button>` : A;
-    return b2`<div class="line unseen">
-            <button
-                class="switch cover"
-                aria-label=${label}
-                aria-expanded=${isOpen ? "true" : "false"}
-                @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
-            ></button>
-            <span class="label" title=${label}>${label}</span>
-            ${markAll}
-            <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
+    const markAll = this.text("common.mark_all");
+    return b2`<div class="sect ${isOpen ? "open" : ""}">
+            <div class="gh">
+                <button
+                    class="cover"
+                    aria-label=${label}
+                    aria-expanded=${isOpen ? "true" : "false"}
+                    @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
+                ></button>
+                <span class="gh-name" title=${label}>${label}</span>
+                <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
+                    <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
+                </button>
+                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+            </div>
+            ${this.fold(
+      isOpen,
+      this.body(
+        c4(
+          this.unseen,
+          (u5) => `${u5.feed.entity} ${u5.item.key}`,
+          (u5, index) => this.itemRow(u5.feed, u5.item, { from: true, seen: u5.seen, ruled: index > 0 })
+        )
+      )
+    )}
         </div>`;
   }
   /** In place of the unseen list while it is empty: the date of the newest item of all. */
   nothingNew() {
     const times = this.feeds.flatMap((feed) => feed.items ?? []).flatMap((item) => item.time === void 0 ? [] : [item.time]);
-    const text2 = times.length ? this.text("common.nothing_new_latest", { date: this.shortDate(Math.max(...times)) }) : this.text("common.nothing_new");
-    return b2`<div class="line none"><span class="label" title=${text2}>${text2}</span></div>`;
+    return times.length ? this.text("common.nothing_new_latest", { date: this.shortDate(Math.max(...times)) }) : this.text("common.nothing_new");
   }
   feedSection(feed, isOpen) {
-    const unseenKeys = new Set(this.unseen.filter((u5) => u5.feed === feed).map((u5) => u5.item.key));
+    const own = this.unseen.filter((u5) => u5.feed === feed);
+    const unseenKeys = new Set(own.map((u5) => u5.item.key));
+    const fresh = own.filter((u5) => !u5.seen).length;
     const items = (feed.items ?? []).filter((item) => !unseenKeys.has(item.key));
     const limit = this.config?.items ?? DEFAULT_ITEMS;
     const all = this.showAll.has(feed.entity);
-    const shown = all ? items : items.slice(0, limit);
-    const count = !feed.items ? this.text("common.unavailable") : unseenKeys.size > 0 ? this.text("common.count_unseen", { n: items.length, unseen: unseenKeys.size }) : String(items.length);
-    return b2`
-            <div class="line feed" style="--fc: ${feed.color}">
-                <button
-                    class="switch"
-                    aria-expanded=${isOpen ? "true" : "false"}
-                    @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}
-                >
-                    <span class="swatch"></span>
-                    <span class="label" title=${feed.name}>${feed.name}</span>
-                    <span class="count">${count}</span>
-                    <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
-                </button>
-            </div>
+    const count = !feed.items ? this.text("common.unavailable") : fresh > 0 ? this.text("common.count_unseen", { n: items.length, unseen: fresh }) : String(items.length);
+    const rows = (shown, first) => c4(
+      shown,
+      (item) => item.key,
+      (item, index) => this.itemRow(feed, item, { from: false, seen: true, ruled: !first || index > 0 })
+    );
+    const empty = !feed.items ? "common.no_entries" : unseenKeys.size > 0 ? "common.all_unseen" : "common.no_items";
+    return b2`<div class="sect ${isOpen ? "open" : ""}" style="--fc: ${feed.color}">
+            <button class="gh" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}>
+                <span class="dot"></span>
+                <span class="gh-name" title=${feed.name}>${feed.name}</span>
+                <span class="count">${count}</span>
+                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+            </button>
             ${this.fold(
       isOpen,
-      b2`<div class="scroll">
-                    ${items.length === 0 ? b2`<div class="empty">
-                                  ${this.text(!feed.items ? "common.no_entries" : unseenKeys.size > 0 ? "common.all_unseen" : "common.no_items")}
-                              </div>` : c4(
-        shown,
-        (item) => item.key,
-        (item) => this.itemRow(feed, item, { from: false, seen: true })
-      )}
-                    ${items.length > limit ? b2`<button class="more" @click=${() => this.toggleAll(feed.entity)}>
-                                  ${all ? this.text("common.show_less") : this.text("common.show_all", { n: items.length })}
-                              </button>` : A}
-                </div>`
+      this.body(
+        items.length === 0 ? b2`<div class="empty">${this.text(empty)}</div>` : b2`${rows(items.slice(0, limit), true)}
+                          ${items.length > limit ? b2`${this.fold(all, b2`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
+                                        <button
+                                            class="more"
+                                            aria-expanded=${all ? "true" : "false"}
+                                            @click=${() => this.toggleAll(feed.entity)}
+                                        >
+                                            ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
+                                        </button>` : A}`
+      )
     )}
-        `;
+        </div>`;
   }
-  itemRow(feed, item, { from, seen }) {
-    const classes = ["item", from && "new", from && seen && "seen"].filter(Boolean).join(" ");
-    const title = item.link ? b2`<a
-                  class="title"
-                  href=${item.link}
-                  target="_blank"
-                  rel="noreferrer"
-                  @click=${() => this.markSeen(feed, [item.key])}
-                  @auxclick=${(event) => event.button === 1 && this.markSeen(feed, [item.key])}
-                  >${item.title}</a
-              >` : b2`<span class="title">${item.title}</span>`;
+  itemRow(feed, item, { from, seen, ruled }) {
+    const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+    const open = this.text("common.open_link");
+    const read2 = this.text("common.mark_read");
     return b2`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
-            <div class="body">
-                ${from ? b2`<div class="from"><span class="swatch"></span><span>${feed.name}</span></div>` : A} ${title}
+            <div class="tx">
+                ${from ? b2`<div class="from" title=${feed.name}>${feed.name}</div>` : A}
+                <div class="ti">${item.title}</div>
             </div>
-            ${from && this.mode() === "manual" ? b2`<button class="mark" title=${this.text("common.mark_read")} @click=${() => this.markSeen(feed, [item.key])}>
-                          <ha-icon icon="mdi:check"></ha-icon>
-                      </button>` : A}
+            <div class="act">
+                ${item.link ? b2`<a
+                              class="ibtn"
+                              href=${item.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              title=${open}
+                              aria-label=${open}
+                              @click=${() => this.markSeen(feed, [item.key])}
+                              @auxclick=${(event) => event.button === 1 && this.markSeen(feed, [item.key])}
+                              ><ha-icon icon="mdi:open-in-new"></ha-icon
+                          ></a>` : A}
+                ${from && this.mode() === "manual" ? b2`<button class="ibtn mark" title=${read2} aria-label=${read2} @click=${() => this.markSeen(feed, [item.key])}>
+                              <ha-icon icon="mdi:check"></ha-icon>
+                          </button>` : A}
+            </div>
         </div>`;
   }
   /** The day large, the month under it, and the year only when it isn't this year's. */
@@ -1849,6 +1965,7 @@ var FeedsCard = class extends i4 {
       showAll.add(entity);
     }
     this.showAll = showAll;
+    this.slide();
   }
   /**
    * In the automatic mode, an unseen item is seen once enough of it has been on screen long enough, while the page is in
@@ -1893,71 +2010,121 @@ var FeedsCard = class extends i4 {
   }
   switchTo(target) {
     this.open = target;
+    this.slide();
+  }
+  /** A fold set sliding, until its slide ends, or a second in case no end comes. */
+  slide() {
     this.sliding = true;
     window.clearTimeout(this.slideTimer);
     this.slideTimer = window.setTimeout(() => this.sliding = false, 1e3);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      const before = new Set(this.renderRoot.querySelectorAll(".fold.open"));
+      void this.updateComplete.then(
+        () => requestAnimationFrame(() => {
+          this.renderRoot.querySelectorAll(".fold.open").forEach((fold) => !before.has(fold) && this.reveal(fold));
+          window.clearTimeout(this.slideTimer);
+          this.sliding = false;
+        })
+      );
+    }
+  }
+  /**
+   * Scrolls what scrolls around a fold to show what it opened, as it may have opened under an edge: a whole section
+   * where the whole list scrolls, from its own top so the first one stays where it is, and the rest of a feed's items
+   * with the button under them.
+   */
+  reveal(fold) {
+    const scroller = fold.parentElement?.closest(".look-scroll");
+    if (!scroller) {
+      return;
+    }
+    if (fold.classList.contains("rest-fold")) {
+      revealIn(scroller, fold, fold.nextElementSibling ?? fold);
+    } else {
+      const section = fold.parentElement ?? fold;
+      revealIn(scroller, section, section);
+    }
   }
   /** Content that slides open and shut. A shut one stays in the page, so the change can be animated. */
-  fold(isOpen, content) {
-    return b2`<div class="fold ${isOpen ? "open" : ""}" ?inert=${!isOpen}>
+  fold(isOpen, content, kind = "") {
+    return b2`<div class="fold ${kind} ${isOpen ? "open" : ""}" ?inert=${!isOpen}>
             <div class="fold-in">${content}</div>
         </div>`;
   }
   measureSoon() {
     cancelAnimationFrame(this.frame ?? 0);
-    this.frame = requestAnimationFrame(() => this.fillRows());
-  }
-  fillRows() {
-    const card = this.renderRoot.querySelector("ha-card");
-    if (!card || !card.clientWidth) {
-      return;
-    }
-    const scale = drawnScale(card);
-    const width = Math.round(card.getBoundingClientRect().width / scale);
-    if (width !== this.width) {
-      this.width = width;
-    }
-    const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-    const held = !limit && Boolean(heightStyle(this.config ?? {}, this.layout, this.minimumHeight()));
-    if (!limit && !held) {
-      if (this.filled) this.filled = 0;
-      if (this.spare) this.spare = 0;
-      return;
-    }
-    const style = getComputedStyle(card);
-    let content = px(style.borderTopWidth) + px(style.borderBottomWidth) + px(style.paddingTop) + px(style.paddingBottom);
-    for (const part of card.querySelectorAll(CARD_PARTS)) {
-      const partStyle = getComputedStyle(part);
-      const height = part.classList.contains("list") ? listEndHeight(part, scale) : part.getBoundingClientRect().height / scale;
-      content += px(partStyle.marginTop) + height + px(partStyle.marginBottom);
-    }
-    const list = card.querySelector(":scope > .list");
-    content -= list ? Math.max(0, px(getComputedStyle(list).paddingTop) - LIST_TOP_PX) : 0;
-    if (held) {
-      const spare2 = heldSpare(card.getBoundingClientRect().height / scale, content);
-      if (this.filled) this.filled = 0;
-      if (spare2 !== this.spare) this.spare = spare2;
-      return;
-    }
-    const filled = filledHeight(content, this.config ?? {}, limit);
-    const spare = spareRoom(filled, content);
-    if (filled !== this.filled) {
-      this.filled = filled;
-    }
-    if (spare !== this.spare) {
-      this.spare = spare;
-    }
+    this.frame = requestAnimationFrame(() => {
+      markBar(this, this.renderRoot.querySelector(".look-scroll"));
+      const card = this.renderRoot.querySelector("ha-card");
+      const width = card?.offsetWidth ?? 0;
+      const narrow = width > 0 && width < NARROW_PX;
+      const held = heightStyle(this.config ?? {}, this.layout) !== "";
+      const cramped = held && width > 0 && (card?.offsetHeight ?? 0) < rowsHeight(this.config ? minRows(this.config) : 0);
+      if (narrow !== this.narrow || cramped !== this.cramped) {
+        this.narrow = narrow;
+        this.cramped = cramped;
+        return;
+      }
+      this.fillRows();
+    });
   }
   /**
-   * The card's inline style: the height it is held to, or the rows it fills up to any limit, with their spare room under
-   * the header, or a held card's when it is less than a row.
+   * Following its content in a sections view, the card ends on a whole row, so the cards under it stay on the rows. What
+   * that leaves over goes to the part that scrolls, when it does. The height is the one the card comes to once its
+   * folds have slid, so the card slides there with them rather than a row at a time.
    */
+  fillRows() {
+    const card = this.renderRoot.querySelector("ha-card");
+    if (!card) {
+      return;
+    }
+    const list = card.querySelector(":scope > .list");
+    const bodies = [...card.querySelectorAll(".body")];
+    const config = this.config ?? {};
+    if (this.layout !== "grid" || heightStyle(config, this.layout) !== "") {
+      card.style.minHeight = "";
+      [list, ...bodies].forEach((part) => part?.style.removeProperty("max-height"));
+      return;
+    }
+    const box = card.getBoundingClientRect();
+    const style = getComputedStyle(card);
+    const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
+    if (!list) {
+      const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
+      card.style.minHeight = `${filledHeights(end - box.top + foot, 0, 0).card}px`;
+      return;
+    }
+    const listBox = list.getBoundingClientRect();
+    let scroller = list;
+    let rest = listBox.top - box.top + foot;
+    let tall;
+    if (this.scrollMode() === "list") {
+      tall = (list.scrollHeight > list.clientHeight ? list.scrollHeight : listBox.height) + slideLeft(list);
+    } else {
+      const folds = [...list.querySelectorAll(":scope > .sect > .fold")];
+      rest += listBox.height - folds.reduce((sum, fold) => sum + fold.getBoundingClientRect().height, 0);
+      scroller = list.querySelector(":scope > .sect.open > .fold .body");
+      tall = scroller ? [...scroller.children].reduce((sum, part) => sum + part.getBoundingClientRect().height, 0) : 0;
+      tall += scroller ? slideLeft(scroller) : 0;
+    }
+    const fill = filledHeights(rest, tall, listHeight(config));
+    card.style.minHeight = `${fill.card}px`;
+    for (const part of [list, ...bodies]) {
+      if (part === scroller && fill.list !== void 0) {
+        part.style.maxHeight = `${fill.list}px`;
+      } else {
+        part.style.removeProperty("max-height");
+      }
+    }
+  }
+  /** The card's inline style: the height it is held to, or the most its scrolling part takes while it follows its content. */
   cardStyle() {
-    const style = filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
-    return this.spare ? [style, `--fc-spare: ${this.spare}px`].filter(Boolean).join("; ") : style;
+    const config = this.config ?? {};
+    return heightStyle(config, this.layout) || `--fc-list: ${listHeight(config)}px`;
   }
   cardClass() {
-    return [this.heightStyle() && "held", this.sliding && "sliding"].filter(Boolean).join(" ");
+    const held = heightStyle(this.config ?? {}, this.layout) !== "";
+    return [held ? "held" : "follows", this.narrow && "narrow", this.sliding && "look-sliding"].filter(Boolean).join(" ");
   }
   text(key, values = {}) {
     return Object.entries(values).reduce(
@@ -1970,122 +2137,180 @@ var FeedsCard = class extends i4 {
   }
   static get styles() {
     return [
+      lookHeader,
+      lookScroll,
       i`
-                /*
-                 * A column, so that with a height of its own, given in the options or by the dashboard's grid, the
-                 * title and the section lines keep their place and the open section scrolls in what is left.
-                 */
+                /* A column held to its rows: the header stays put, and the open section or the list scrolls. */
                 ha-card {
-                    /* ha-card's own transition covers every property, so a change in the rows filled would animate. Only a slide does. */
+                    /* ha-card's own transition covers every property, so a change of its height would animate. */
                     transition: none;
                     box-sizing: border-box;
                     display: flex;
                     flex-direction: column;
                     overflow: hidden;
+                    padding: 16px;
                     container-type: inline-size;
+                    --fc-info: var(--info-color, #039be5);
                 }
 
-                .hd {
-                    flex: none;
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    padding: 12px 16px 0;
-                    min-height: 32px;
+                /* Under 400 px the card's padding is 12 px, with the scrollbar in its middle. */
+                ha-card.narrow {
+                    padding: 12px;
+                    --look-pad: 12px;
                 }
 
-                .hd-icon {
-                    flex: none;
-                    color: var(--state-icon-color);
-                }
-
-                .hd-title {
-                    flex: 1 1 auto;
-                    min-width: 0;
-                    font-size: var(--ha-card-header-font-size, 18px);
-                    line-height: 1.4;
-                }
-
-                .pill {
-                    flex: none;
-                    font-size: 12px;
-                    font-weight: 500;
-                    white-space: nowrap;
-                    border-radius: 10px;
-                    padding: 1px 8px;
-                    background: var(--primary-color);
-                    color: var(--text-primary-color, #fff);
-                }
-
-                /* The room a whole row leaves over goes under the header, above the list. */
-                .list {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                    display: flex;
-                    flex-direction: column;
-                    padding-top: calc(6px + var(--fc-spare, 0px));
-                }
-
-                .list > * {
-                    flex: none;
-                }
-
-                .list > .fold.open {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                }
-
-                .line {
-                    display: flex;
-                    align-items: center;
-                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-                }
-
-                .list > .line:first-child {
-                    border-top: 0;
-                }
-
-                .switch {
-                    flex: 1 1 auto;
-                    min-width: 0;
-                    min-height: 40px;
-                    box-sizing: border-box;
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
+                button {
                     font: inherit;
-                    color: var(--primary-text-color);
+                    color: inherit;
                     background: none;
                     border: 0;
-                    padding: 0 12px 0 16px;
+                    margin: 0;
+                    padding: 0;
                     text-align: start;
                     cursor: pointer;
                 }
 
-                .label {
+                button:focus-visible,
+                a:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
+                }
+
+                /* As wide as the card, so the outline is inside them. */
+                .gh:focus-visible,
+                .cover:focus-visible,
+                .more:focus-visible {
+                    outline-offset: -2px;
+                    border-radius: 4px;
+                }
+
+                /* The count of new items beside the title. */
+                .pill {
+                    flex: none;
+                    font-size: 12px;
+                    line-height: 18px;
+                    padding: 0 8px;
+                    border-radius: 999px;
+                    white-space: nowrap;
+                    color: var(--fc-info);
+                    background: color-mix(in srgb, var(--fc-info) 15%, transparent);
+                }
+
+                .look-sub {
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+
+                /*
+                 * The sections one under another. The room above them is a margin, so a scrollbar starts where the first
+                 * section does. At their start they reach into the card's padding, so a focus ring there is whole.
+                 */
+                .list {
+                    flex: 1 1 auto;
+                    min-height: 0;
+                    margin-top: 12px;
+                    display: flex;
+                    flex-direction: column;
+                    margin-inline-start: -6px;
+                    padding-inline-start: 6px;
+                }
+
+                .follows > .list {
+                    flex: 0 1 auto;
+                }
+
+                /* Following its content, the part that scrolls grows to the height the config gives it. */
+                .follows > .list.by-list,
+                .follows .by-section .body {
+                    max-height: var(--fc-list);
+                }
+
+                /* A column, so the open section can take the room the others leave when only it scrolls. */
+                .sect {
+                    flex: none;
+                    min-width: 0;
+                    min-height: 0;
+                    display: flex;
+                    flex-direction: column;
+                }
+
+                .by-section > .sect.open,
+                .by-section > .sect > .fold {
+                    flex: 0 1 auto;
+                    min-height: 0;
+                }
+
+                /* A section is a panel, its name the first line, so what belongs to a feed is plain to see. */
+                .panels > .sect {
+                    padding: 4px 10px;
+                    border-radius: 10px;
+                    background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+                }
+
+                .panels > .sect + .sect {
+                    margin-top: 10px;
+                }
+
+                .plain > .sect {
+                    padding: 4px 0;
+                }
+
+                .plain > .sect + .sect {
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                .gh {
+                    flex: none;
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    box-sizing: border-box;
+                    width: 100%;
+                    min-height: 32px;
+                    padding: 6px 0;
+                    font-size: 14px;
+                    font-weight: 600;
+                    line-height: 18px;
+                    color: var(--primary-text-color);
+                }
+
+                .gh-name {
                     flex: 1 1 auto;
                     min-width: 0;
-                    font-weight: 500;
-                    overflow-wrap: anywhere;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
                 }
 
-                .line.none {
-                    min-height: 40px;
-                    padding: 0 16px;
-                    color: var(--secondary-text-color);
-                    font-size: 13px;
+                /* The new list's switch, under its name and over the whole heading. */
+                .cover {
+                    position: absolute;
+                    inset: 0;
                 }
 
-                .line.none .label {
-                    font-weight: 400;
+                .cover ~ .gh-name,
+                .cover ~ .chev {
+                    pointer-events: none;
+                }
+
+                .dot {
+                    flex: none;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2px;
+                    background: var(--fc);
                 }
 
                 .count {
                     flex: none;
                     font-size: 12px;
+                    font-weight: 400;
                     color: var(--secondary-text-color);
                 }
 
+                /* Points right while what it opens is shut, and turns down as it opens. */
                 .chev {
                     flex: none;
                     --mdc-icon-size: 20px;
@@ -2093,66 +2318,40 @@ var FeedsCard = class extends i4 {
                     transition: transform var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
-                .switch[aria-expanded="false"] .chev {
-                    transform: rotate(-90deg);
+                .sect.open > .gh .chev {
+                    transform: rotate(90deg);
                 }
 
-                .swatch {
+                /* A button that is only text in a colour. On a card too narrow for its text it is its icon. */
+                .tbtn {
                     flex: none;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 3px;
-                    background: var(--fc);
-                }
-
-                .mark-all,
-                .more {
-                    flex: none;
-                    font: inherit;
+                    position: relative;
                     font-size: 12px;
-                    font-weight: 500;
+                    font-weight: 400;
+                    line-height: 18px;
                     color: var(--primary-color);
-                    background: none;
-                    border: 0;
-                    border-radius: 4px;
-                    padding: 6px 8px;
-                    cursor: pointer;
+                    --mdc-icon-size: 20px;
                 }
 
-                .line.unseen {
-                    position: relative;
-                    min-height: 40px;
-                    gap: 8px;
-                    padding: 0 12px 0 16px;
+                .tbtn ha-icon {
+                    display: none;
                 }
 
-                .switch.cover {
-                    position: absolute;
-                    inset: 0;
-                    min-height: 0;
-                    padding: 0;
-                }
+                /* 300 px of card, less its narrow padding and border. */
+                @container (max-width: 274px) {
+                    .mark-text {
+                        display: none;
+                    }
 
-                .line.unseen > .label,
-                .line.unseen > .chev {
-                    pointer-events: none;
-                }
-
-                .mark-all {
-                    position: relative;
-                }
-
-                .switch[aria-expanded="false"] ~ .chev {
-                    transform: rotate(-90deg);
-                }
-
-                .more {
-                    margin: 0 0 6px 66px;
+                    .tbtn ha-icon {
+                        display: flex;
+                    }
                 }
 
                 .fold {
                     display: grid;
                     grid-template-rows: 0fr;
+                    min-width: 0;
                     transition: grid-template-rows var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
@@ -2160,171 +2359,269 @@ var FeedsCard = class extends i4 {
                     grid-template-rows: 1fr;
                 }
 
+                /*
+                 * It clips what slides, so it reaches as far as a focus ring does at its start and the scrollbar at
+                 * its end. A column, so the section in it can be shorter than its content and scroll.
+                 */
                 .fold-in {
                     min-height: 0;
                     overflow: hidden;
+                    display: flex;
+                    flex-direction: column;
+                    margin-inline: -6px -10px;
+                    padding-inline: 6px 10px;
                 }
 
-                .scroll {
-                    height: 100%;
-                    box-sizing: border-box;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    padding: 2px 0 8px;
+                /* Where the whole list scrolls, the list's own padding is all the room there is at its end. */
+                .by-list .fold-in {
+                    --fc-end: max(0px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+                    margin-inline-end: calc(-1 * var(--fc-end));
+                    padding-inline-end: var(--fc-end);
                 }
 
-                .sliding .scroll {
-                    overflow-y: hidden;
+                /* The rest of a feed's items are inside what scrolls, and reach only as far as their buttons do. */
+                .rest-fold > .fold-in {
+                    margin-inline: 0 -3px;
+                    padding-inline: 0 3px;
+                }
+
+                .by-list.panels .rest-fold > .fold-in {
+                    margin-inline: 0 -6px;
+                    padding-inline: 0 6px;
+                }
+
+                .fold-in > * {
+                    flex: none;
+                }
+
+                .by-section .fold-in > .body {
+                    flex: 0 1 auto;
+                    min-height: 0;
+                }
+
+                /*
+                 * On a panel the scrollbar is in the middle of the panel's 10 px, not of the card's padding, as the
+                 * section ends at the panel's edge.
+                 */
+                .panels .body.look-scroll {
+                    margin-inline-end: calc((10px + var(--look-bar, 0px)) / -2);
+                    padding-inline-end: max(0px, (10px - var(--look-bar, 0px)) / 2);
                 }
 
                 .item {
+                    position: relative;
                     display: flex;
                     align-items: flex-start;
                     gap: 12px;
-                    padding: 5px 12px 5px 16px;
                 }
 
+                /* On a panel a rule stands above each item but the first. */
+                .panels .item.ruled::before {
+                    content: "";
+                    position: absolute;
+                    top: 0;
+                    left: 0;
+                    right: 0;
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                /* The date: the day, the month under it, and the year only when it isn't this one. */
                 .badge {
                     flex: none;
-                    width: 42px;
+                    position: relative;
+                    width: 52px;
+                    /* Whole pixels, as its lines alone come to a fraction less. */
+                    min-height: 36px;
                     box-sizing: border-box;
+                    margin: 7px 0;
                     text-align: center;
                     border-radius: 6px;
-                    padding: 3px 0 2px;
-                    line-height: 1.1;
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                    padding: 4px 0 3px;
+                    line-height: 1.15;
+                    box-shadow: inset 0 0 0 1px var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                /* The line beside the date, in the feed's colour, as tall as the date. */
+                .badge::after {
+                    content: "";
+                    position: absolute;
+                    left: calc(100% + 12px);
+                    top: 0;
+                    bottom: 0;
+                    width: 2px;
+                    border-radius: 999px;
+                    background: var(--fc);
+                }
+
+                /* A new item. Seen since the card was loaded, it has the plain border until the next load moves it to its feed. */
+                .new:not(.seen) .badge {
+                    box-shadow: inset 0 0 0 1.5px var(--fc-info);
                 }
 
                 .day {
-                    font-size: 17px;
+                    font-size: 14px;
                     font-weight: 500;
+                    white-space: nowrap;
                 }
 
                 .month,
                 .year {
-                    font-size: 10px;
+                    font-size: 11px;
                     text-transform: uppercase;
                     letter-spacing: 0.04em;
                     color: var(--secondary-text-color);
                 }
 
+                /* A year stands out, so a date a year old isn't read as this year's. */
                 .year {
                     color: var(--warning-color, #ffa600);
                 }
 
-                .new .badge {
-                    background: var(--primary-color);
-                    color: var(--text-primary-color, #fff);
-                }
-
-                .new .badge .month {
-                    color: inherit;
-                }
-
-                /* Seen since the card was loaded: an outline, until the next load moves it to its feed. */
-                .new.seen .badge {
-                    background: none;
-                    color: var(--primary-text-color);
-                    box-shadow: inset 0 0 0 1.5px var(--primary-color);
-                }
-
-                .new.seen .badge .month {
-                    color: var(--secondary-text-color);
-                }
-
-                .body {
+                /*
+                 * The texts stand centred against a date of two lines, 36 px tall from 7 px down, so an item of up to
+                 * two lines is 50 px tall, a title alone or with its feed's name above it. Anything more starts at the
+                 * top and flows on below.
+                 */
+                .tx {
                     flex: 1 1 auto;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
                     min-width: 0;
-                    padding-top: 1px;
+                    min-height: 40px;
+                    margin-left: 14px;
+                    padding: 5px 0;
                 }
 
                 .from {
-                    display: flex;
-                    align-items: center;
-                    gap: 5px;
                     font-size: 12px;
+                    line-height: 16px;
                     color: var(--secondary-text-color);
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
                 }
 
-                .from .swatch {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 2px;
-                }
-
-                .title {
-                    color: var(--primary-text-color);
-                    text-decoration: none;
+                .ti {
+                    line-height: 20px;
                     overflow-wrap: anywhere;
                 }
 
-                a.title:hover {
-                    text-decoration: underline;
+                /*
+                 * The item's buttons, centred against the date. Their icons are smaller than the buttons, so they are
+                 * pulled out towards the scrollbar, 3 px off it. A panel's own scrollbar is that close to its content
+                 * already, so there they stay where they are. Where the whole list scrolls, a panel has no scrollbar in
+                 * it, and the last icon ends where the texts do.
+                 */
+                .act {
+                    flex: none;
+                    display: flex;
+                    margin: 9px -3px 9px 0;
                 }
 
-                .mark {
+                .by-section.panels .act {
+                    margin-right: 0;
+                }
+
+                .by-list.panels .act {
+                    margin-right: -6px;
+                }
+
+                /* The headings' chevrons stand in the buttons' column. */
+                .gh .chev {
+                    margin-right: 3px;
+                }
+
+                .by-section.panels .gh .chev {
+                    margin-right: 6px;
+                }
+
+                .by-list.panels .gh .chev {
+                    margin-right: 0;
+                }
+
+                /* On a narrow card the button that marks an item read goes under the one that opens it. */
+                .narrow .act {
+                    flex-direction: column;
+                }
+
+                /* The narrow card's padding leaves its scrollbar 4 px off the content, so the buttons go 1 px out. */
+                .narrow .plain .act {
+                    margin-right: -1px;
+                }
+
+                .narrow .plain .gh .chev {
+                    margin-right: 5px;
+                }
+
+                .act:empty {
+                    display: none;
+                }
+
+                /* A round icon button: an item's link and its mark. */
+                .ibtn {
                     flex: none;
-                    width: 32px;
-                    height: 32px;
-                    margin: -2px -6px 0 0;
                     display: grid;
                     place-items: center;
-                    border: 0;
+                    box-sizing: border-box;
+                    width: 32px;
+                    height: 32px;
                     border-radius: 50%;
-                    background: none;
                     color: var(--secondary-text-color);
-                    --mdc-icon-size: 20px;
                     cursor: pointer;
+                    --mdc-icon-size: 20px;
                 }
 
-                .mark:hover,
-                .mark-all:hover,
-                .more:hover {
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
+                .ibtn ha-icon {
+                    display: flex;
+                }
+
+                /* The line that opens what the limit leaves out. It starts where the items' dates do. */
+                .more {
+                    display: block;
+                    width: 100%;
+                    padding: 2px 0 6px;
+                    font-size: 12px;
+                    line-height: 16px;
+                    color: var(--secondary-text-color);
                 }
 
                 .empty {
-                    padding: 4px 16px 6px;
-                    color: var(--secondary-text-color);
+                    padding: 2px 0 8px;
                     font-size: 13px;
+                    color: var(--secondary-text-color);
                 }
 
-                /* Held to a height, the texts above the open section keep to one line, cut short with their text as a tooltip. */
-                .held .hd-title,
-                .held .line .label {
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
+                .empty.none {
+                    padding: 12px 0 0;
                 }
 
-                /* Held, the open section scrolls, so its scrollbar and, as the card's last part, its end keep off the card's edges. */
-                .held .list > .fold.open {
-                    margin-right: 4px;
+                @media (hover: hover) {
+                    .ibtn:hover {
+                        background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                        color: var(--primary-text-color);
+                    }
+
+                    .more:hover,
+                    button.gh:hover .chev,
+                    .cover:hover ~ .chev {
+                        color: var(--primary-text-color);
+                    }
+
+                    .tbtn:hover {
+                        text-decoration: underline;
+                    }
                 }
 
-                .held .list > .fold.open:last-child {
-                    margin-bottom: 8px;
-                }
-
-                /* Its rows are measured the same whether it scrolls or not. */
-                .held .scroll {
-                    scrollbar-gutter: stable;
-                }
-
-                /* The rows the card fills, and the spare room above the list, change along with a slide, not on ha-card's own timing. */
-                ha-card.sliding {
+                /* The card slides to its new height with the fold that changes it. */
+                ha-card.look-sliding {
                     transition: min-height var(--ha-animation-duration-normal, 250ms) ease;
-                }
-
-                ha-card.sliding > .list {
-                    transition: padding var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
                 @media (prefers-reduced-motion: reduce) {
                     .fold,
                     .chev,
-                    ha-card.sliding,
-                    ha-card.sliding > .list {
+                    ha-card.look-sliding {
                         transition: none;
                     }
                 }
@@ -2353,13 +2650,10 @@ __decorateClass([
 ], FeedsCard.prototype, "sliding", 2);
 __decorateClass([
   r5()
-], FeedsCard.prototype, "filled", 2);
+], FeedsCard.prototype, "narrow", 2);
 __decorateClass([
   r5()
-], FeedsCard.prototype, "spare", 2);
-__decorateClass([
-  r5()
-], FeedsCard.prototype, "width", 2);
+], FeedsCard.prototype, "cramped", 2);
 if (!customElements.get("feeds-card")) {
   customElements.define("feeds-card", FeedsCard);
   console.info(
@@ -2380,5 +2674,5 @@ if (!customElements.get("feeds-card")) {
 }
 export {
   FeedsCard,
-  listEndHeight
+  minRows
 };

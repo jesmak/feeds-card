@@ -1,7 +1,8 @@
 /**
  * feeds-card: RSS and Atom feeds, each a list of its own, with the items the user hasn't seen gathered into one list
  * above them. What a user has seen is kept in Home Assistant per user, so it follows them from device to device. One
- * section is open at a time, and held to a height, the open one takes the room left and scrolls in it.
+ * section is open at a time. With less room than its content, the open one scrolls under the headings, or the whole list
+ * does, by the card's `scroll`.
  *
  * An item is seen once it has been on screen for a moment (the automatic mode) or once it is marked read (the manual
  * mode), and in both once its link is opened. In the automatic mode a seen item stays in the unseen list, marked as seen,
@@ -12,16 +13,28 @@ import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 
-import { CARD_VERSION, DEFAULT_ITEMS, DEFAULT_SCROLL_INDICATOR, FEED_COLORS, SEEN_AFTER_MS, SEEN_RATIO } from "./const";
+import { CARD_VERSION, DEFAULT_ITEMS, FEED_COLORS, SEEN_AFTER_MS, SEEN_RATIO } from "./const";
 import "./editor";
-import { ScrollFade, fadeStyles, scrollIndicator, validScrollIndicator } from "./fade";
-import { feedConfigs, feedSensors, readItems } from "./feeds";
+import { ScrollFade, fadeStyles } from "./fade";
+import { cssColor, feedConfigs, feedSensors, readItems } from "./feeds";
 import type { HomeAssistant } from "./hass";
-import { gridMinRows, heightCardSize, heightStyle, validHeight } from "./height";
+import {
+    cardSize,
+    filledHeights,
+    gridRows,
+    heightStyle,
+    listHeight,
+    removedOptions,
+    rowsHeight,
+    validHeight,
+    validListRows,
+    validRows,
+} from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { drawnScale, fillLimit, filledHeight, filledStyle, heldSpare, spareRoom, validRowStep } from "./rows";
+import { lookHeader, lookScroll, markBar, revealIn } from "./look";
 import { SeenStore } from "./seen";
-import type { Feed, FeedsCardConfig, Item } from "./types";
+import { GROUP_LOOKS, SCROLL_MODES } from "./types";
+import type { Feed, FeedsCardConfig, Item, ScrollMode } from "./types";
 
 interface CardRegistration {
     type: string;
@@ -44,69 +57,43 @@ interface Unseen {
     seen: boolean;
 }
 
-/** The list's own room at its top, above which the spare room of a filled row goes. */
-const LIST_TOP_PX = 6;
-
 /**
- * The parts of a held card besides its first item, measured live: the header with its title kept to one line, the
- * card's border, and per section line its 40 px and the 1 px border above it (the first has none, which leaves a pixel
- * to spare).
+ * The parts a held card always shows, measured live: its padding and border, the header with the room under it, a
+ * section's heading on its panel, the room between two panels, and an item of two lines.
  */
+const CARD_EDGES_PX = 34;
 const HEADER_PX = 44;
-const LINE_PX = 41;
-const BORDER_PX = 2;
-/**
- * The most the first item of the open section needs on a card this wide or wider: an unseen item with its feed line and
- * an 80-character title, as the feeds' titles typically are, measured live from 120 px up. Titles have no limit, so a
- * longer one scrolls. A card narrower than its 9 columns allow (in a stack, or by a theme) takes the steps below 238.
- */
-const FIRST_ITEM_PX: [number, number][] = [
-    [350, 67],
-    [284, 87],
-    [252, 107],
-    [222, 126],
-    [194, 146],
-    [164, 224],
-    [0, 577],
-];
-/** The open section's 2 px at its top and the 8 px kept under it. */
-const SECTION_ROOM_PX = 10;
+const HEADING_PX = 40;
+const PANEL_GAP_PX = 10;
+const ITEM_PX = 50;
+
+/** Under this width the card's padding is 12 px. */
+const NARROW_PX = 400;
 
 const px = (value: string) => parseFloat(value) || 0;
 
-/** The parts the card itself puts in its ha-card, one after another. */
-const CARD_PARTS = [".hd", ".list"].map((part) => `:scope > ${part}`).join(", ");
-
 /**
- * The list's height once its folds have slid open or shut, so the card is on its rows as a slide begins. A shut fold ends
- * at nothing, an open one at its content, measured from where its last part ends, as its box is clipped while it slides.
- * Drawn sizes are divided by the card's `scale`, as its paddings and margins are in the layout's pixels.
+ * The least rows the card can be held to. They fit the header, the heading of every section, the new list's among them,
+ * and one item of two lines under the open one. An item with more scrolls.
  */
-export function listEndHeight(list: HTMLElement, scale = 1): number {
-    const style = getComputedStyle(list);
-    let height = px(style.paddingTop) + px(style.paddingBottom);
-    for (const child of list.children) {
-        const part = child as HTMLElement;
-        const partStyle = getComputedStyle(part);
-        const margins = px(partStyle.marginTop) + px(partStyle.marginBottom);
-        if (!part.classList.contains("fold")) {
-            height += margins + part.getBoundingClientRect().height / scale;
-            continue;
-        }
-        const inner = part.firstElementChild as HTMLElement | null;
-        const content = inner?.firstElementChild as HTMLElement | null;
-        const last = content?.lastElementChild as HTMLElement | null;
-        if (!part.classList.contains("open") || !content || !last) {
-            continue;
-        }
-        const contentStyle = getComputedStyle(content);
-        height +=
-            margins +
-            (last.getBoundingClientRect().bottom - content.getBoundingClientRect().top) / scale +
-            px(getComputedStyle(last).marginBottom) +
-            px(contentStyle.paddingBottom);
+export function minRows(config: Pick<FeedsCardConfig, "entities">): number {
+    const sections = feedConfigs(config.entities).length + 1;
+    const height = CARD_EDGES_PX + HEADER_PX + sections * HEADING_PX + (sections - 1) * PANEL_GAP_PX + ITEM_PX;
+    let rows = 1;
+    while (rowsHeight(rows) < height) {
+        rows++;
     }
-    return height;
+    return rows;
+}
+
+/** How much taller a part gets once its folds have slid open or shut: nothing while none is sliding. */
+function slideLeft(part: HTMLElement): number {
+    return [...part.querySelectorAll<HTMLElement>(".fold")]
+        .filter((fold) => !fold.parentElement?.closest(".fold:not(.open)"))
+        .reduce((sum, fold) => {
+            const full = fold.classList.contains("open") ? (fold.firstElementChild?.scrollHeight ?? 0) : 0;
+            return sum + full - fold.getBoundingClientRect().height;
+        }, 0);
 }
 
 export class FeedsCard extends LitElement {
@@ -116,12 +103,11 @@ export class FeedsCard extends LitElement {
     @state() private config?: FeedsCardConfig;
     @state() private open?: Section;
     @state() private showAll = new Set<string>();
-    /** While a fold slides, the rows the card fills follow it. */
+    /** While a fold slides, the card's height follows it. */
     @state() private sliding = false;
-    @state() private filled = 0;
-    @state() private spare = 0;
-    /** The card's width as last drawn, which the room its first item needs depends on. */
-    @state() private width = 0;
+    @state() private narrow = false;
+    /** Held lower than its least rows, as YAML can hold it. The open feed would have no room under the headings. */
+    @state() private cramped = false;
 
     private feeds: Feed[] = [];
     private unseen: Unseen[] = [];
@@ -137,11 +123,11 @@ export class FeedsCard extends LitElement {
 
     constructor() {
         super();
-        // Fades the edges of the open section while the card is held to a height and it scrolls.
+        // Fades the edges of what scrolls: the open section, or the whole list.
         new ScrollFade(
             this,
-            () => (this.heightStyle() ? this.renderRoot.querySelectorAll<HTMLElement>(".fold.open .scroll") : []),
-            () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR),
+            () => this.renderRoot.querySelectorAll<HTMLElement>(".list.look-scroll, .sect.open > .fold .body.look-scroll"),
+            () => (this.config?.hide_scrollbar ? "fade" : "both"),
         );
     }
 
@@ -154,60 +140,71 @@ export class FeedsCard extends LitElement {
     }
 
     public setConfig(config: FeedsCardConfig): void {
+        const error = (key: string, values: Record<string, string | number> = {}) =>
+            new Error(
+                Object.entries(values).reduce(
+                    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
+                    translate(browserLanguage(), key),
+                ),
+            );
         // An empty list is the picker's stub when there is no feed sensor yet, and the card says so.
         const empty = Array.isArray(config?.entities) && config.entities.length === 0;
         if (!config || (!empty && feedConfigs(config.entities).length === 0)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_configuration"));
+            throw error("common.invalid_configuration");
+        }
+        const entities = feedConfigs(config.entities).map((feed) => feed.entity);
+        const twice = entities.find((entity, index) => entities.indexOf(entity) !== index);
+        if (twice) {
+            throw error("common.duplicate_entity", { entity: twice });
+        }
+        const removed = removedOptions(config);
+        if (removed.length > 0) {
+            throw error("common.removed_options", { options: removed.join(", ") });
         }
         if (config.mark != null && config.mark !== "auto" && config.mark !== "manual") {
-            throw new Error(translate(browserLanguage(), "common.invalid_mark"));
+            throw error("common.invalid_mark");
         }
         if (config.items != null && !(Number.isInteger(config.items) && config.items > 0)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_items"));
+            throw error("common.invalid_items");
         }
-        if (!validHeight(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_height"));
+        if (config.group_look != null && !GROUP_LOOKS.includes(config.group_look)) {
+            throw error("common.invalid_group_look");
         }
-        if (!validRowStep(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_row_step"));
+        if (config.scroll != null && !SCROLL_MODES.includes(config.scroll)) {
+            throw error("common.invalid_scroll");
         }
-        if (!validScrollIndicator(config)) {
-            throw new Error(translate(browserLanguage(), "common.invalid_scroll_indicator"));
+        const least = minRows(config);
+        if (!validRows(config, least)) {
+            throw error("common.invalid_rows", { min: least });
+        }
+        if (!validHeight(config, least)) {
+            throw error("common.invalid_height", { min: rowsHeight(least) });
+        }
+        if (!validListRows(config)) {
+            throw error("common.invalid_list_rows");
         }
         this.config = config;
     }
 
     public getCardSize(): number {
-        return heightCardSize(this.config ?? {}, 1 + this.lineCount() + Math.min(this.unseen.length, 4), this.minimumHeight());
-    }
-
-    public getGridOptions(): Record<string, unknown> {
-        // Below 9 columns a title has too little room beside its date badge: a typical one takes six lines or more, and the
-        // card's minimum height grows with it.
-        return { columns: 12, min_columns: 9, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
-    }
-
-    /** One line for the unseen list, whether it has items or says there are none, and one per feed. */
-    private lineCount(): number {
-        return 1 + feedConfigs(this.config?.entities).length;
+        return cardSize(this.config ?? {});
     }
 
     /**
-     * Held to a height, the header, every section line and the first item of the open section still fit, at any width the
-     * card's 9 columns or more allow, or at its measured width if narrower. From the config and the width, never the data.
+     * With no rows or height of its own the card follows its content, which the layout tab calls automatic. Below 9
+     * columns a title has too little room beside its date and its buttons.
      */
-    private minimumHeight(): number {
-        const width = this.width || Infinity;
-        const firstItem = FIRST_ITEM_PX.find(([least]) => width >= least)![1];
-        return HEADER_PX + LIST_TOP_PX + this.lineCount() * LINE_PX + firstItem + SECTION_ROOM_PX + BORDER_PX;
-    }
-
-    private heightStyle(): string {
-        return heightStyle(this.config ?? {}, this.layout, this.minimumHeight());
+    public getGridOptions(): Record<string, unknown> {
+        const rows = gridRows(this.config ?? {});
+        return { columns: 12, min_columns: 9, min_rows: minRows(this.config ?? { entities: [] }), ...(rows === undefined ? {} : { rows }) };
     }
 
     private mode(): "auto" | "manual" {
         return this.config?.mark === "manual" ? "manual" : "auto";
+    }
+
+    private scrollMode(): ScrollMode {
+        return this.cramped ? "list" : (this.config?.scroll ?? "section");
     }
 
     public connectedCallback(): void {
@@ -274,7 +271,7 @@ export class FeedsCard extends LitElement {
             return {
                 entity: c.entity,
                 name,
-                color: c.color || FEED_COLORS[index % FEED_COLORS.length],
+                color: cssColor(c.color) ?? FEED_COLORS[index % FEED_COLORS.length],
                 items: readItems(state, this.config?.attribute),
             };
         });
@@ -357,143 +354,162 @@ export class FeedsCard extends LitElement {
         const open = this.openSection();
         // The card always has a title, as the count of unseen items is a pill beside it.
         const title = this.config.title || this.text("common.title");
-        const count = this.unseen.length === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: this.unseen.length });
+        // Those seen since the card was loaded stay in the list, and are no longer counted as new.
+        const fresh = this.unseen.filter((u) => !u.seen).length;
+        const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
+        const quiet = this.unseen.length === 0 && this.feeds.length > 0 ? this.nothingNew() : undefined;
+        const list = ["list", this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
+        if (this.scrollMode() === "list") {
+            list.push("look-scroll");
+        }
         return html`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                <div class="hd">
-                    ${this.config.icon ? html`<ha-icon class="hd-icon" icon=${this.config.icon}></ha-icon>` : nothing}
-                    <div class="hd-title" title=${title}>${title}</div>
-                    ${this.unseen.length > 0 ? html`<span class="pill">${count}</span>` : nothing}
+                <div class="look-header">
+                    ${this.config.icon ? html`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : nothing}
+                    <div class="look-title" title=${title}>${title}</div>
+                    ${fresh > 0 ? html`<span class="pill">${count}</span>` : nothing}
                 </div>
-                <div class="list">
-                    ${
-                        this.unseen.length > 0
-                            ? html`${this.unseenLine(open === UNSEEN)}
-                              ${this.fold(
-                                  open === UNSEEN,
-                                  html`<div class="scroll">
-                                      ${repeat(
-                                          this.unseen,
-                                          (u) => `${u.feed.entity} ${u.item.key}`,
-                                          (u) => this.itemRow(u.feed, u.item, { from: true, seen: u.seen }),
-                                      )}
-                                  </div>`,
-                              )}`
-                            : this.feeds.length === 0
-                              ? html`<div class="line none"><span class="label">${this.text("common.no_feeds")}</span></div>`
-                              : this.nothingNew()
-                    }
-                    ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
-                </div>
+                ${quiet ? html`<div class="look-sub" title=${quiet}>${quiet}</div>` : nothing}
+                ${
+                    this.feeds.length === 0
+                        ? html`<div class="empty none">${this.text("common.no_feeds")}</div>`
+                        : html`<div class=${list.join(" ")}>
+                              ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : nothing}
+                              ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
+                          </div>`
+                }
             </ha-card>
         `;
     }
 
-    private unseenLine(isOpen: boolean): TemplateResult {
+    /** A section's content, which is what scrolls when only the open section does. */
+    private body(content: unknown): TemplateResult {
+        return html`<div class="body ${this.scrollMode() === "section" ? "look-scroll" : ""}">${content}</div>`;
+    }
+
+    private unseenSection(isOpen: boolean): TemplateResult {
         const label = this.text("common.unseen_section");
-        const markAll =
-            this.mode() === "manual"
-                ? html`<button class="mark-all" @click=${this.markAll}>${this.text("common.mark_all")}</button>`
-                : nothing;
-        // The switch covers the whole line and the button to mark all lies over it, as buttons don't nest, so the chevron can
-        // stay at the line's end as on the feeds' lines.
-        return html`<div class="line unseen">
-            <button
-                class="switch cover"
-                aria-label=${label}
-                aria-expanded=${isOpen ? "true" : "false"}
-                @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
-            ></button>
-            <span class="label" title=${label}>${label}</span>
-            ${markAll}
-            <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
+        const markAll = this.text("common.mark_all");
+        // The switch covers the whole heading and the button to mark all lies over it, as buttons don't nest, so the
+        // chevron can stay at the heading's end as on the feeds'.
+        return html`<div class="sect ${isOpen ? "open" : ""}">
+            <div class="gh">
+                <button
+                    class="cover"
+                    aria-label=${label}
+                    aria-expanded=${isOpen ? "true" : "false"}
+                    @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
+                ></button>
+                <span class="gh-name" title=${label}>${label}</span>
+                <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
+                    <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
+                </button>
+                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+            </div>
+            ${this.fold(
+                isOpen,
+                this.body(
+                    repeat(
+                        this.unseen,
+                        (u) => `${u.feed.entity} ${u.item.key}`,
+                        (u, index) => this.itemRow(u.feed, u.item, { from: true, seen: u.seen, ruled: index > 0 }),
+                    ),
+                ),
+            )}
         </div>`;
     }
 
     /** In place of the unseen list while it is empty: the date of the newest item of all. */
-    private nothingNew(): TemplateResult {
+    private nothingNew(): string {
         const times = this.feeds.flatMap((feed) => feed.items ?? []).flatMap((item) => (item.time === undefined ? [] : [item.time]));
-        const text = times.length
+        return times.length
             ? this.text("common.nothing_new_latest", { date: this.shortDate(Math.max(...times)) })
             : this.text("common.nothing_new");
-        return html`<div class="line none"><span class="label" title=${text}>${text}</span></div>`;
     }
 
     private feedSection(feed: Feed, isOpen: boolean): TemplateResult {
-        const unseenKeys = new Set(this.unseen.filter((u) => u.feed === feed).map((u) => u.item.key));
+        const own = this.unseen.filter((u) => u.feed === feed);
+        const unseenKeys = new Set(own.map((u) => u.item.key));
+        const fresh = own.filter((u) => !u.seen).length;
         const items = (feed.items ?? []).filter((item) => !unseenKeys.has(item.key));
         const limit = this.config?.items ?? DEFAULT_ITEMS;
         const all = this.showAll.has(feed.entity);
-        const shown = all ? items : items.slice(0, limit);
         const count = !feed.items
             ? this.text("common.unavailable")
-            : unseenKeys.size > 0
-              ? this.text("common.count_unseen", { n: items.length, unseen: unseenKeys.size })
+            : fresh > 0
+              ? this.text("common.count_unseen", { n: items.length, unseen: fresh })
               : String(items.length);
-        return html`
-            <div class="line feed" style="--fc: ${feed.color}">
-                <button
-                    class="switch"
-                    aria-expanded=${isOpen ? "true" : "false"}
-                    @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}
-                >
-                    <span class="swatch"></span>
-                    <span class="label" title=${feed.name}>${feed.name}</span>
-                    <span class="count">${count}</span>
-                    <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
-                </button>
-            </div>
+        const rows = (shown: Item[], first: boolean) =>
+            repeat(
+                shown,
+                (item) => item.key,
+                (item, index) => this.itemRow(feed, item, { from: false, seen: true, ruled: !first || index > 0 }),
+            );
+        const empty = !feed.items ? "common.no_entries" : unseenKeys.size > 0 ? "common.all_unseen" : "common.no_items";
+        return html`<div class="sect ${isOpen ? "open" : ""}" style="--fc: ${feed.color}">
+            <button class="gh" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}>
+                <span class="dot"></span>
+                <span class="gh-name" title=${feed.name}>${feed.name}</span>
+                <span class="count">${count}</span>
+                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+            </button>
             ${this.fold(
                 isOpen,
-                html`<div class="scroll">
-                    ${
-                        items.length === 0
-                            ? html`<div class="empty">
-                                  ${this.text(!feed.items ? "common.no_entries" : unseenKeys.size > 0 ? "common.all_unseen" : "common.no_items")}
-                              </div>`
-                            : repeat(
-                                  shown,
-                                  (item) => item.key,
-                                  (item) => this.itemRow(feed, item, { from: false, seen: true }),
-                              )
-                    }
-                    ${
-                        items.length > limit
-                            ? html`<button class="more" @click=${() => this.toggleAll(feed.entity)}>
-                                  ${all ? this.text("common.show_less") : this.text("common.show_all", { n: items.length })}
-                              </button>`
-                            : nothing
-                    }
-                </div>`,
+                this.body(
+                    items.length === 0
+                        ? html`<div class="empty">${this.text(empty)}</div>`
+                        : html`${rows(items.slice(0, limit), true)}
+                          ${
+                              items.length > limit
+                                  ? html`${this.fold(all, html`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
+                                        <button
+                                            class="more"
+                                            aria-expanded=${all ? "true" : "false"}
+                                            @click=${() => this.toggleAll(feed.entity)}
+                                        >
+                                            ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
+                                        </button>`
+                                  : nothing
+                          }`,
+                ),
             )}
-        `;
+        </div>`;
     }
 
-    private itemRow(feed: Feed, item: Item, { from, seen }: { from: boolean; seen: boolean }): TemplateResult {
-        const classes = ["item", from && "new", from && seen && "seen"].filter(Boolean).join(" ");
-        const title = item.link
-            ? html`<a
-                  class="title"
-                  href=${item.link}
-                  target="_blank"
-                  rel="noreferrer"
-                  @click=${() => this.markSeen(feed, [item.key])}
-                  @auxclick=${(event: MouseEvent) => event.button === 1 && this.markSeen(feed, [item.key])}
-                  >${item.title}</a
-              >`
-            : html`<span class="title">${item.title}</span>`;
+    private itemRow(feed: Feed, item: Item, { from, seen, ruled }: { from: boolean; seen: boolean; ruled: boolean }): TemplateResult {
+        const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+        const open = this.text("common.open_link");
+        const read = this.text("common.mark_read");
         return html`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
-            <div class="body">
-                ${from ? html`<div class="from"><span class="swatch"></span><span>${feed.name}</span></div>` : nothing} ${title}
+            <div class="tx">
+                ${from ? html`<div class="from" title=${feed.name}>${feed.name}</div>` : nothing}
+                <div class="ti">${item.title}</div>
             </div>
-            ${
-                from && this.mode() === "manual"
-                    ? html`<button class="mark" title=${this.text("common.mark_read")} @click=${() => this.markSeen(feed, [item.key])}>
-                          <ha-icon icon="mdi:check"></ha-icon>
-                      </button>`
-                    : nothing
-            }
+            <div class="act">
+                ${
+                    item.link
+                        ? html`<a
+                              class="ibtn"
+                              href=${item.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              title=${open}
+                              aria-label=${open}
+                              @click=${() => this.markSeen(feed, [item.key])}
+                              @auxclick=${(event: MouseEvent) => event.button === 1 && this.markSeen(feed, [item.key])}
+                              ><ha-icon icon="mdi:open-in-new"></ha-icon
+                          ></a>`
+                        : nothing
+                }
+                ${
+                    from && this.mode() === "manual"
+                        ? html`<button class="ibtn mark" title=${read} aria-label=${read} @click=${() => this.markSeen(feed, [item.key])}>
+                              <ha-icon icon="mdi:check"></ha-icon>
+                          </button>`
+                        : nothing
+                }
+            </div>
         </div>`;
     }
 
@@ -534,10 +550,12 @@ export class FeedsCard extends LitElement {
         }
     }
 
+    /** Marks every unseen item seen and empties the list, in the automatic mode too, where a seen item otherwise stays in it. */
     private readonly markAll = (): void => {
         for (const feed of this.feeds) {
             const keys = this.unseen.filter((u) => u.feed === feed).map((u) => u.item.key);
             if (keys.length > 0) {
+                this.loaded.delete(feed.entity);
                 this.markSeen(feed, keys);
             }
         }
@@ -549,6 +567,7 @@ export class FeedsCard extends LitElement {
             showAll.add(entity);
         }
         this.showAll = showAll;
+        this.slide();
     }
 
     /**
@@ -597,16 +616,53 @@ export class FeedsCard extends LitElement {
 
     private switchTo(target: Section): void {
         this.open = target;
-        this.sliding = true;
-        window.clearTimeout(this.slideTimer);
-        // The slide's end lifts it. Without a slide, as with reduced motion, there is no end to wait for.
-        this.slideTimer = window.setTimeout(() => (this.sliding = false), 1000);
+        this.slide();
     }
 
+    /** A fold set sliding, until its slide ends, or a second in case no end comes. */
+    private slide(): void {
+        this.sliding = true;
+        window.clearTimeout(this.slideTimer);
+        this.slideTimer = window.setTimeout(() => (this.sliding = false), 1000);
+        // With motion reduced nothing slides and no slide ends, so what opened is shown once it is drawn.
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            const before = new Set(this.renderRoot.querySelectorAll(".fold.open"));
+            void this.updateComplete.then(() =>
+                requestAnimationFrame(() => {
+                    this.renderRoot.querySelectorAll<HTMLElement>(".fold.open").forEach((fold) => !before.has(fold) && this.reveal(fold));
+                    window.clearTimeout(this.slideTimer);
+                    this.sliding = false;
+                }),
+            );
+        }
+    }
+
+    /**
+     * Scrolls what scrolls around a fold to show what it opened, as it may have opened under an edge: a whole section
+     * where the whole list scrolls, from its own top so the first one stays where it is, and the rest of a feed's items
+     * with the button under them.
+     */
+    private reveal(fold: HTMLElement): void {
+        const scroller = fold.parentElement?.closest<HTMLElement>(".look-scroll");
+        if (!scroller) {
+            return;
+        }
+        if (fold.classList.contains("rest-fold")) {
+            revealIn(scroller, fold, (fold.nextElementSibling as HTMLElement | null) ?? fold);
+        } else {
+            const section = fold.parentElement ?? fold;
+            revealIn(scroller, section, section);
+        }
+    }
+
+    /** A fold that has slid open is scrolled into view. */
     private readonly slid = (event: TransitionEvent): void => {
         const fold = event.target as HTMLElement;
         if (event.propertyName !== "grid-template-rows" || !fold.classList?.contains("fold")) {
             return;
+        }
+        if (fold.classList.contains("open")) {
+            this.reveal(fold);
         }
         // Another section may still be sliding, as one reversed halfway ends before the one opening beside it.
         const moving = [...this.renderRoot.querySelectorAll(".fold")].some((f) => f !== fold && (f.getAnimations?.().length ?? 0) > 0);
@@ -617,75 +673,93 @@ export class FeedsCard extends LitElement {
     };
 
     /** Content that slides open and shut. A shut one stays in the page, so the change can be animated. */
-    private fold(isOpen: boolean, content: TemplateResult): TemplateResult {
-        return html`<div class="fold ${isOpen ? "open" : ""}" ?inert=${!isOpen}>
+    private fold(isOpen: boolean, content: TemplateResult, kind = ""): TemplateResult {
+        return html`<div class="fold ${kind} ${isOpen ? "open" : ""}" ?inert=${!isOpen}>
             <div class="fold-in">${content}</div>
         </div>`;
     }
 
     private measureSoon(): void {
         cancelAnimationFrame(this.frame ?? 0);
-        this.frame = requestAnimationFrame(() => this.fillRows());
-    }
-
-    private fillRows(): void {
-        const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
-        if (!card || !card.clientWidth) {
-            return;
-        }
-        const scale = drawnScale(card);
-        // The card's whole width, border included, as the widths the columns give are, unscaled. The minimum follows it.
-        const width = Math.round(card.getBoundingClientRect().width / scale);
-        if (width !== this.width) {
-            this.width = width;
-        }
-        const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-        const held = !limit && Boolean(heightStyle(this.config ?? {}, this.layout, this.minimumHeight()));
-        if (!limit && !held) {
-            if (this.filled) this.filled = 0;
-            if (this.spare) this.spare = 0;
-            return;
-        }
-        // The card's parts one after another, never the card's own height, which is the min-height set here, and only its
-        // own parts, never an element a theme adds to it. The list counts as its folds will end.
-        const style = getComputedStyle(card);
-        let content = px(style.borderTopWidth) + px(style.borderBottomWidth) + px(style.paddingTop) + px(style.paddingBottom);
-        for (const part of card.querySelectorAll<HTMLElement>(CARD_PARTS)) {
-            const partStyle = getComputedStyle(part);
-            const height = part.classList.contains("list") ? listEndHeight(part, scale) : part.getBoundingClientRect().height / scale;
-            content += px(partStyle.marginTop) + height + px(partStyle.marginBottom);
-        }
-        // The spare room as drawn now, which while a slide goes on is somewhere between the old and the new.
-        const list = card.querySelector<HTMLElement>(":scope > .list");
-        content -= list ? Math.max(0, px(getComputedStyle(list).paddingTop) - LIST_TOP_PX) : 0;
-        // Held to a height, less than a row to spare goes under the header as on filled rows, and more under the list.
-        if (held) {
-            const spare = heldSpare(card.getBoundingClientRect().height / scale, content);
-            if (this.filled) this.filled = 0;
-            if (spare !== this.spare) this.spare = spare;
-            return;
-        }
-        const filled = filledHeight(content, this.config ?? {}, limit);
-        const spare = spareRoom(filled, content);
-        if (filled !== this.filled) {
-            this.filled = filled;
-        }
-        if (spare !== this.spare) {
-            this.spare = spare;
-        }
+        this.frame = requestAnimationFrame(() => {
+            markBar(this, this.renderRoot.querySelector<HTMLElement>(".look-scroll"));
+            const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
+            const width = card?.offsetWidth ?? 0;
+            const narrow = width > 0 && width < NARROW_PX;
+            const held = heightStyle(this.config ?? {}, this.layout) !== "";
+            const cramped = held && width > 0 && (card?.offsetHeight ?? 0) < rowsHeight(this.config ? minRows(this.config) : 0);
+            // A layout that changes is drawn on the next render, which measures again.
+            if (narrow !== this.narrow || cramped !== this.cramped) {
+                this.narrow = narrow;
+                this.cramped = cramped;
+                return;
+            }
+            this.fillRows();
+        });
     }
 
     /**
-     * The card's inline style: the height it is held to, or the rows it fills up to any limit, with their spare room under
-     * the header, or a held card's when it is less than a row.
+     * Following its content in a sections view, the card ends on a whole row, so the cards under it stay on the rows. What
+     * that leaves over goes to the part that scrolls, when it does. The height is the one the card comes to once its
+     * folds have slid, so the card slides there with them rather than a row at a time.
      */
+    private fillRows(): void {
+        const card = this.renderRoot.querySelector<HTMLElement>("ha-card");
+        if (!card) {
+            return;
+        }
+        const list = card.querySelector<HTMLElement>(":scope > .list");
+        const bodies = [...card.querySelectorAll<HTMLElement>(".body")];
+        const config = this.config ?? {};
+        if (this.layout !== "grid" || heightStyle(config, this.layout) !== "") {
+            card.style.minHeight = "";
+            [list, ...bodies].forEach((part) => part?.style.removeProperty("max-height"));
+            return;
+        }
+        const box = card.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
+        if (!list) {
+            const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
+            card.style.minHeight = `${filledHeights(end - box.top + foot, 0, 0).card}px`;
+            return;
+        }
+        const listBox = list.getBoundingClientRect();
+        // The part that scrolls, the height of its content once the folds have slid, and all of the card but that.
+        let scroller: HTMLElement | null = list;
+        let rest = listBox.top - box.top + foot;
+        let tall: number;
+        if (this.scrollMode() === "list") {
+            // A scroll height is a whole number, so a list that shows all of its content is measured by its box.
+            tall = (list.scrollHeight > list.clientHeight ? list.scrollHeight : listBox.height) + slideLeft(list);
+        } else {
+            const folds = [...list.querySelectorAll<HTMLElement>(":scope > .sect > .fold")];
+            rest += listBox.height - folds.reduce((sum, fold) => sum + fold.getBoundingClientRect().height, 0);
+            scroller = list.querySelector<HTMLElement>(":scope > .sect.open > .fold .body");
+            // Its parts one by one, as the section's own box is clipped while it slides.
+            tall = scroller ? [...scroller.children].reduce((sum, part) => sum + part.getBoundingClientRect().height, 0) : 0;
+            tall += scroller ? slideLeft(scroller) : 0;
+        }
+        const fill = filledHeights(rest, tall, listHeight(config));
+        card.style.minHeight = `${fill.card}px`;
+        for (const part of [list, ...bodies]) {
+            if (part === scroller && fill.list !== undefined) {
+                part.style.maxHeight = `${fill.list}px`;
+            } else {
+                part.style.removeProperty("max-height");
+            }
+        }
+    }
+
+    /** The card's inline style: the height it is held to, or the most its scrolling part takes while it follows its content. */
     private cardStyle(): string {
-        const style = filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
-        return this.spare ? [style, `--fc-spare: ${this.spare}px`].filter(Boolean).join("; ") : style;
+        const config = this.config ?? {};
+        return heightStyle(config, this.layout) || `--fc-list: ${listHeight(config)}px`;
     }
 
     private cardClass(): string {
-        return [this.heightStyle() && "held", this.sliding && "sliding"].filter(Boolean).join(" ");
+        const held = heightStyle(this.config ?? {}, this.layout) !== "";
+        return [held ? "held" : "follows", this.narrow && "narrow", this.sliding && "look-sliding"].filter(Boolean).join(" ");
     }
 
     private text(key: string, values: Record<string, string | number> = {}): string {
@@ -701,122 +775,180 @@ export class FeedsCard extends LitElement {
 
     static get styles(): CSSResultGroup {
         return [
+            lookHeader,
+            lookScroll,
             css`
-                /*
-                 * A column, so that with a height of its own, given in the options or by the dashboard's grid, the
-                 * title and the section lines keep their place and the open section scrolls in what is left.
-                 */
+                /* A column held to its rows: the header stays put, and the open section or the list scrolls. */
                 ha-card {
-                    /* ha-card's own transition covers every property, so a change in the rows filled would animate. Only a slide does. */
+                    /* ha-card's own transition covers every property, so a change of its height would animate. */
                     transition: none;
                     box-sizing: border-box;
                     display: flex;
                     flex-direction: column;
                     overflow: hidden;
+                    padding: 16px;
                     container-type: inline-size;
+                    --fc-info: var(--info-color, #039be5);
                 }
 
-                .hd {
-                    flex: none;
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    padding: 12px 16px 0;
-                    min-height: 32px;
+                /* Under 400 px the card's padding is 12 px, with the scrollbar in its middle. */
+                ha-card.narrow {
+                    padding: 12px;
+                    --look-pad: 12px;
                 }
 
-                .hd-icon {
-                    flex: none;
-                    color: var(--state-icon-color);
-                }
-
-                .hd-title {
-                    flex: 1 1 auto;
-                    min-width: 0;
-                    font-size: var(--ha-card-header-font-size, 18px);
-                    line-height: 1.4;
-                }
-
-                .pill {
-                    flex: none;
-                    font-size: 12px;
-                    font-weight: 500;
-                    white-space: nowrap;
-                    border-radius: 10px;
-                    padding: 1px 8px;
-                    background: var(--primary-color);
-                    color: var(--text-primary-color, #fff);
-                }
-
-                /* The room a whole row leaves over goes under the header, above the list. */
-                .list {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                    display: flex;
-                    flex-direction: column;
-                    padding-top: calc(6px + var(--fc-spare, 0px));
-                }
-
-                .list > * {
-                    flex: none;
-                }
-
-                .list > .fold.open {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                }
-
-                .line {
-                    display: flex;
-                    align-items: center;
-                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
-                }
-
-                .list > .line:first-child {
-                    border-top: 0;
-                }
-
-                .switch {
-                    flex: 1 1 auto;
-                    min-width: 0;
-                    min-height: 40px;
-                    box-sizing: border-box;
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
+                button {
                     font: inherit;
-                    color: var(--primary-text-color);
+                    color: inherit;
                     background: none;
                     border: 0;
-                    padding: 0 12px 0 16px;
+                    margin: 0;
+                    padding: 0;
                     text-align: start;
                     cursor: pointer;
                 }
 
-                .label {
+                button:focus-visible,
+                a:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
+                }
+
+                /* As wide as the card, so the outline is inside them. */
+                .gh:focus-visible,
+                .cover:focus-visible,
+                .more:focus-visible {
+                    outline-offset: -2px;
+                    border-radius: 4px;
+                }
+
+                /* The count of new items beside the title. */
+                .pill {
+                    flex: none;
+                    font-size: 12px;
+                    line-height: 18px;
+                    padding: 0 8px;
+                    border-radius: 999px;
+                    white-space: nowrap;
+                    color: var(--fc-info);
+                    background: color-mix(in srgb, var(--fc-info) 15%, transparent);
+                }
+
+                .look-sub {
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+
+                /*
+                 * The sections one under another. The room above them is a margin, so a scrollbar starts where the first
+                 * section does. At their start they reach into the card's padding, so a focus ring there is whole.
+                 */
+                .list {
+                    flex: 1 1 auto;
+                    min-height: 0;
+                    margin-top: 12px;
+                    display: flex;
+                    flex-direction: column;
+                    margin-inline-start: -6px;
+                    padding-inline-start: 6px;
+                }
+
+                .follows > .list {
+                    flex: 0 1 auto;
+                }
+
+                /* Following its content, the part that scrolls grows to the height the config gives it. */
+                .follows > .list.by-list,
+                .follows .by-section .body {
+                    max-height: var(--fc-list);
+                }
+
+                /* A column, so the open section can take the room the others leave when only it scrolls. */
+                .sect {
+                    flex: none;
+                    min-width: 0;
+                    min-height: 0;
+                    display: flex;
+                    flex-direction: column;
+                }
+
+                .by-section > .sect.open,
+                .by-section > .sect > .fold {
+                    flex: 0 1 auto;
+                    min-height: 0;
+                }
+
+                /* A section is a panel, its name the first line, so what belongs to a feed is plain to see. */
+                .panels > .sect {
+                    padding: 4px 10px;
+                    border-radius: 10px;
+                    background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+                }
+
+                .panels > .sect + .sect {
+                    margin-top: 10px;
+                }
+
+                .plain > .sect {
+                    padding: 4px 0;
+                }
+
+                .plain > .sect + .sect {
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                .gh {
+                    flex: none;
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    box-sizing: border-box;
+                    width: 100%;
+                    min-height: 32px;
+                    padding: 6px 0;
+                    font-size: 14px;
+                    font-weight: 600;
+                    line-height: 18px;
+                    color: var(--primary-text-color);
+                }
+
+                .gh-name {
                     flex: 1 1 auto;
                     min-width: 0;
-                    font-weight: 500;
-                    overflow-wrap: anywhere;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
                 }
 
-                .line.none {
-                    min-height: 40px;
-                    padding: 0 16px;
-                    color: var(--secondary-text-color);
-                    font-size: 13px;
+                /* The new list's switch, under its name and over the whole heading. */
+                .cover {
+                    position: absolute;
+                    inset: 0;
                 }
 
-                .line.none .label {
-                    font-weight: 400;
+                .cover ~ .gh-name,
+                .cover ~ .chev {
+                    pointer-events: none;
+                }
+
+                .dot {
+                    flex: none;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2px;
+                    background: var(--fc);
                 }
 
                 .count {
                     flex: none;
                     font-size: 12px;
+                    font-weight: 400;
                     color: var(--secondary-text-color);
                 }
 
+                /* Points right while what it opens is shut, and turns down as it opens. */
                 .chev {
                     flex: none;
                     --mdc-icon-size: 20px;
@@ -824,66 +956,40 @@ export class FeedsCard extends LitElement {
                     transition: transform var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
-                .switch[aria-expanded="false"] .chev {
-                    transform: rotate(-90deg);
+                .sect.open > .gh .chev {
+                    transform: rotate(90deg);
                 }
 
-                .swatch {
+                /* A button that is only text in a colour. On a card too narrow for its text it is its icon. */
+                .tbtn {
                     flex: none;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 3px;
-                    background: var(--fc);
-                }
-
-                .mark-all,
-                .more {
-                    flex: none;
-                    font: inherit;
+                    position: relative;
                     font-size: 12px;
-                    font-weight: 500;
+                    font-weight: 400;
+                    line-height: 18px;
                     color: var(--primary-color);
-                    background: none;
-                    border: 0;
-                    border-radius: 4px;
-                    padding: 6px 8px;
-                    cursor: pointer;
+                    --mdc-icon-size: 20px;
                 }
 
-                .line.unseen {
-                    position: relative;
-                    min-height: 40px;
-                    gap: 8px;
-                    padding: 0 12px 0 16px;
+                .tbtn ha-icon {
+                    display: none;
                 }
 
-                .switch.cover {
-                    position: absolute;
-                    inset: 0;
-                    min-height: 0;
-                    padding: 0;
-                }
+                /* 300 px of card, less its narrow padding and border. */
+                @container (max-width: 274px) {
+                    .mark-text {
+                        display: none;
+                    }
 
-                .line.unseen > .label,
-                .line.unseen > .chev {
-                    pointer-events: none;
-                }
-
-                .mark-all {
-                    position: relative;
-                }
-
-                .switch[aria-expanded="false"] ~ .chev {
-                    transform: rotate(-90deg);
-                }
-
-                .more {
-                    margin: 0 0 6px 66px;
+                    .tbtn ha-icon {
+                        display: flex;
+                    }
                 }
 
                 .fold {
                     display: grid;
                     grid-template-rows: 0fr;
+                    min-width: 0;
                     transition: grid-template-rows var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
@@ -891,171 +997,269 @@ export class FeedsCard extends LitElement {
                     grid-template-rows: 1fr;
                 }
 
+                /*
+                 * It clips what slides, so it reaches as far as a focus ring does at its start and the scrollbar at
+                 * its end. A column, so the section in it can be shorter than its content and scroll.
+                 */
                 .fold-in {
                     min-height: 0;
                     overflow: hidden;
+                    display: flex;
+                    flex-direction: column;
+                    margin-inline: -6px -10px;
+                    padding-inline: 6px 10px;
                 }
 
-                .scroll {
-                    height: 100%;
-                    box-sizing: border-box;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    padding: 2px 0 8px;
+                /* Where the whole list scrolls, the list's own padding is all the room there is at its end. */
+                .by-list .fold-in {
+                    --fc-end: max(0px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+                    margin-inline-end: calc(-1 * var(--fc-end));
+                    padding-inline-end: var(--fc-end);
                 }
 
-                .sliding .scroll {
-                    overflow-y: hidden;
+                /* The rest of a feed's items are inside what scrolls, and reach only as far as their buttons do. */
+                .rest-fold > .fold-in {
+                    margin-inline: 0 -3px;
+                    padding-inline: 0 3px;
+                }
+
+                .by-list.panels .rest-fold > .fold-in {
+                    margin-inline: 0 -6px;
+                    padding-inline: 0 6px;
+                }
+
+                .fold-in > * {
+                    flex: none;
+                }
+
+                .by-section .fold-in > .body {
+                    flex: 0 1 auto;
+                    min-height: 0;
+                }
+
+                /*
+                 * On a panel the scrollbar is in the middle of the panel's 10 px, not of the card's padding, as the
+                 * section ends at the panel's edge.
+                 */
+                .panels .body.look-scroll {
+                    margin-inline-end: calc((10px + var(--look-bar, 0px)) / -2);
+                    padding-inline-end: max(0px, (10px - var(--look-bar, 0px)) / 2);
                 }
 
                 .item {
+                    position: relative;
                     display: flex;
                     align-items: flex-start;
                     gap: 12px;
-                    padding: 5px 12px 5px 16px;
                 }
 
+                /* On a panel a rule stands above each item but the first. */
+                .panels .item.ruled::before {
+                    content: "";
+                    position: absolute;
+                    top: 0;
+                    left: 0;
+                    right: 0;
+                    border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                /* The date: the day, the month under it, and the year only when it isn't this one. */
                 .badge {
                     flex: none;
-                    width: 42px;
+                    position: relative;
+                    width: 52px;
+                    /* Whole pixels, as its lines alone come to a fraction less. */
+                    min-height: 36px;
                     box-sizing: border-box;
+                    margin: 7px 0;
                     text-align: center;
                     border-radius: 6px;
-                    padding: 3px 0 2px;
-                    line-height: 1.1;
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                    padding: 4px 0 3px;
+                    line-height: 1.15;
+                    box-shadow: inset 0 0 0 1px var(--divider-color, rgba(0, 0, 0, 0.12));
+                }
+
+                /* The line beside the date, in the feed's colour, as tall as the date. */
+                .badge::after {
+                    content: "";
+                    position: absolute;
+                    left: calc(100% + 12px);
+                    top: 0;
+                    bottom: 0;
+                    width: 2px;
+                    border-radius: 999px;
+                    background: var(--fc);
+                }
+
+                /* A new item. Seen since the card was loaded, it has the plain border until the next load moves it to its feed. */
+                .new:not(.seen) .badge {
+                    box-shadow: inset 0 0 0 1.5px var(--fc-info);
                 }
 
                 .day {
-                    font-size: 17px;
+                    font-size: 14px;
                     font-weight: 500;
+                    white-space: nowrap;
                 }
 
                 .month,
                 .year {
-                    font-size: 10px;
+                    font-size: 11px;
                     text-transform: uppercase;
                     letter-spacing: 0.04em;
                     color: var(--secondary-text-color);
                 }
 
+                /* A year stands out, so a date a year old isn't read as this year's. */
                 .year {
                     color: var(--warning-color, #ffa600);
                 }
 
-                .new .badge {
-                    background: var(--primary-color);
-                    color: var(--text-primary-color, #fff);
-                }
-
-                .new .badge .month {
-                    color: inherit;
-                }
-
-                /* Seen since the card was loaded: an outline, until the next load moves it to its feed. */
-                .new.seen .badge {
-                    background: none;
-                    color: var(--primary-text-color);
-                    box-shadow: inset 0 0 0 1.5px var(--primary-color);
-                }
-
-                .new.seen .badge .month {
-                    color: var(--secondary-text-color);
-                }
-
-                .body {
+                /*
+                 * The texts stand centred against a date of two lines, 36 px tall from 7 px down, so an item of up to
+                 * two lines is 50 px tall, a title alone or with its feed's name above it. Anything more starts at the
+                 * top and flows on below.
+                 */
+                .tx {
                     flex: 1 1 auto;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
                     min-width: 0;
-                    padding-top: 1px;
+                    min-height: 40px;
+                    margin-left: 14px;
+                    padding: 5px 0;
                 }
 
                 .from {
-                    display: flex;
-                    align-items: center;
-                    gap: 5px;
                     font-size: 12px;
+                    line-height: 16px;
                     color: var(--secondary-text-color);
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
                 }
 
-                .from .swatch {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 2px;
-                }
-
-                .title {
-                    color: var(--primary-text-color);
-                    text-decoration: none;
+                .ti {
+                    line-height: 20px;
                     overflow-wrap: anywhere;
                 }
 
-                a.title:hover {
-                    text-decoration: underline;
+                /*
+                 * The item's buttons, centred against the date. Their icons are smaller than the buttons, so they are
+                 * pulled out towards the scrollbar, 3 px off it. A panel's own scrollbar is that close to its content
+                 * already, so there they stay where they are. Where the whole list scrolls, a panel has no scrollbar in
+                 * it, and the last icon ends where the texts do.
+                 */
+                .act {
+                    flex: none;
+                    display: flex;
+                    margin: 9px -3px 9px 0;
                 }
 
-                .mark {
+                .by-section.panels .act {
+                    margin-right: 0;
+                }
+
+                .by-list.panels .act {
+                    margin-right: -6px;
+                }
+
+                /* The headings' chevrons stand in the buttons' column. */
+                .gh .chev {
+                    margin-right: 3px;
+                }
+
+                .by-section.panels .gh .chev {
+                    margin-right: 6px;
+                }
+
+                .by-list.panels .gh .chev {
+                    margin-right: 0;
+                }
+
+                /* On a narrow card the button that marks an item read goes under the one that opens it. */
+                .narrow .act {
+                    flex-direction: column;
+                }
+
+                /* The narrow card's padding leaves its scrollbar 4 px off the content, so the buttons go 1 px out. */
+                .narrow .plain .act {
+                    margin-right: -1px;
+                }
+
+                .narrow .plain .gh .chev {
+                    margin-right: 5px;
+                }
+
+                .act:empty {
+                    display: none;
+                }
+
+                /* A round icon button: an item's link and its mark. */
+                .ibtn {
                     flex: none;
-                    width: 32px;
-                    height: 32px;
-                    margin: -2px -6px 0 0;
                     display: grid;
                     place-items: center;
-                    border: 0;
+                    box-sizing: border-box;
+                    width: 32px;
+                    height: 32px;
                     border-radius: 50%;
-                    background: none;
                     color: var(--secondary-text-color);
-                    --mdc-icon-size: 20px;
                     cursor: pointer;
+                    --mdc-icon-size: 20px;
                 }
 
-                .mark:hover,
-                .mark-all:hover,
-                .more:hover {
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
+                .ibtn ha-icon {
+                    display: flex;
+                }
+
+                /* The line that opens what the limit leaves out. It starts where the items' dates do. */
+                .more {
+                    display: block;
+                    width: 100%;
+                    padding: 2px 0 6px;
+                    font-size: 12px;
+                    line-height: 16px;
+                    color: var(--secondary-text-color);
                 }
 
                 .empty {
-                    padding: 4px 16px 6px;
-                    color: var(--secondary-text-color);
+                    padding: 2px 0 8px;
                     font-size: 13px;
+                    color: var(--secondary-text-color);
                 }
 
-                /* Held to a height, the texts above the open section keep to one line, cut short with their text as a tooltip. */
-                .held .hd-title,
-                .held .line .label {
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
+                .empty.none {
+                    padding: 12px 0 0;
                 }
 
-                /* Held, the open section scrolls, so its scrollbar and, as the card's last part, its end keep off the card's edges. */
-                .held .list > .fold.open {
-                    margin-right: 4px;
+                @media (hover: hover) {
+                    .ibtn:hover {
+                        background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                        color: var(--primary-text-color);
+                    }
+
+                    .more:hover,
+                    button.gh:hover .chev,
+                    .cover:hover ~ .chev {
+                        color: var(--primary-text-color);
+                    }
+
+                    .tbtn:hover {
+                        text-decoration: underline;
+                    }
                 }
 
-                .held .list > .fold.open:last-child {
-                    margin-bottom: 8px;
-                }
-
-                /* Its rows are measured the same whether it scrolls or not. */
-                .held .scroll {
-                    scrollbar-gutter: stable;
-                }
-
-                /* The rows the card fills, and the spare room above the list, change along with a slide, not on ha-card's own timing. */
-                ha-card.sliding {
+                /* The card slides to its new height with the fold that changes it. */
+                ha-card.look-sliding {
                     transition: min-height var(--ha-animation-duration-normal, 250ms) ease;
-                }
-
-                ha-card.sliding > .list {
-                    transition: padding var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
                 @media (prefers-reduced-motion: reduce) {
                     .fold,
                     .chev,
-                    ha-card.sliding,
-                    ha-card.sliding > .list {
+                    ha-card.look-sliding {
                         transition: none;
                     }
                 }

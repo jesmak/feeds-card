@@ -404,7 +404,7 @@ export class FeedsCard extends LitElement {
                 <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
                     <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
                 </button>
-                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+                <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </div>
             ${this.fold(
                 isOpen,
@@ -451,7 +451,7 @@ export class FeedsCard extends LitElement {
                 <span class="dot"></span>
                 <span class="gh-name" title=${feed.name}>${feed.name}</span>
                 <span class="count">${count}</span>
-                <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+                <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </button>
             ${this.fold(
                 isOpen,
@@ -929,7 +929,7 @@ export class FeedsCard extends LitElement {
                 }
 
                 .cover ~ .gh-name,
-                .cover ~ .chev {
+                .cover ~ .chev-end {
                     pointer-events: none;
                 }
 
@@ -1165,17 +1165,22 @@ export class FeedsCard extends LitElement {
                     margin-right: -6px;
                 }
 
-                /* The headings' chevrons stand in the buttons' column. */
-                .gh .chev {
-                    margin-right: 3px;
+                /*
+                 * A fold's chevron at a row's end stands where the row's content ends, as the row's start does. The
+                 * arrow is narrower than its 20 px icon, so the icon is in a box that shows 15 px of it: pointing right
+                 * the arrow ends 2 px short of the box's end, pointing down at it. The box clips, so the icon's corners
+                 * reach nowhere as it turns, and nothing scrolls sideways for them.
+                 */
+                .chev-end {
+                    flex: none;
+                    width: 15px;
+                    height: 20px;
+                    overflow: hidden;
                 }
 
-                .by-section.panels .gh .chev {
-                    margin-right: 6px;
-                }
-
-                .by-list.panels .gh .chev {
-                    margin-right: 0;
+                .chev-end > .chev {
+                    display: flex;
+                    width: 20px;
                 }
 
                 /* On a narrow card the button that marks an item read goes under the one that opens it. */
@@ -1186,10 +1191,6 @@ export class FeedsCard extends LitElement {
                 /* The narrow card's padding leaves its scrollbar 4 px off the content, so the buttons go 1 px out. */
                 .narrow .plain .act {
                     margin-right: -1px;
-                }
-
-                .narrow .plain .gh .chev {
-                    margin-right: 5px;
                 }
 
                 .act:empty {
@@ -1242,7 +1243,7 @@ export class FeedsCard extends LitElement {
 
                     .more:hover,
                     button.gh:hover .chev,
-                    .cover:hover ~ .chev {
+                    .cover:hover ~ .chev-end .chev {
                         color: var(--primary-text-color);
                     }
 

@@ -397,10 +397,11 @@ export class FeedsCard extends LitElement {
                 <button
                     class="cover"
                     aria-label=${label}
+                    title=${label}
                     aria-expanded=${isOpen ? "true" : "false"}
                     @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
                 ></button>
-                <span class="gh-name" title=${label}>${label}</span>
+                <span class="gh-name">${label}</span>
                 <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
                     <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
                 </button>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SAVE_DELAY_MS, STORE_PREFIX } from "../src/const";
 import "../src/feeds-card";
+import { minRows } from "../src/feeds-card";
 import type { FeedsCard } from "../src/feeds-card";
 import type { HassEntity, HomeAssistant } from "../src/hass";
 import type { FeedsCardConfig } from "../src/types";
@@ -86,17 +87,19 @@ function root(element: FeedsCard): ShadowRoot {
     return element.shadowRoot!;
 }
 
-/** The titles in the open section. */
+/** The titles in the open section, without those the limit leaves folded away. */
 function openTitles(element: FeedsCard): string[] {
-    return [...root(element).querySelectorAll(".fold.open .item .title")].map((t) => t.textContent?.trim() ?? "");
+    return [...root(element).querySelectorAll(".sect.open .item .ti")]
+        .filter((t) => !t.closest(".fold:not(.open)"))
+        .map((t) => t.textContent?.trim() ?? "");
 }
 
 function pill(element: FeedsCard): string | undefined {
-    return root(element).querySelector(".hd .pill")?.textContent?.trim();
+    return root(element).querySelector(".look-header .pill")?.textContent?.trim();
 }
 
 function lines(element: FeedsCard): string[] {
-    return [...root(element).querySelectorAll(".line")].map((l) => l.textContent?.replace(/\s+/g, " ").trim() ?? "");
+    return [...root(element).querySelectorAll(".look-sub, .gh")].map((l) => l.textContent?.replace(/\s+/g, " ").trim() ?? "");
 }
 
 const WARNINGS = feed("sensor.warnings", "Warnings", [
@@ -123,19 +126,10 @@ describe("a user's first load", () => {
         const { hass, data } = fakeHass([WARNINGS, BULLETINS]);
         const element = await card(hass);
         expect(lines(element)[0]).toBe("Nothing new. Latest 10/21");
-        expect(root(element).querySelectorAll(".fold.open")).toHaveLength(0);
+        expect(root(element).querySelectorAll(".sect.open")).toHaveLength(0);
         vi.advanceTimersByTime(SAVE_DELAY_MS);
         expect(data[`${STORE_PREFIX}sensor.warnings`]).toEqual(["w2", "w1"]);
         expect(data[`${STORE_PREFIX}sensor.bulletins`]).toEqual(["b3", "b2", "b1"]);
-    });
-});
-
-describe("the spare room", () => {
-    it("goes under the header on a card held to a height, when it has less than a row to spare", async () => {
-        const element = await card(fakeHass([WARNINGS, BULLETINS]).hass, { height: 300 });
-        Object.assign(element as unknown as { spare: number }, { spare: 24 });
-        await element.updateComplete;
-        expect(root(element).querySelector("ha-card")!.getAttribute("style")).toBe("height: 300px; --fc-spare: 24px");
     });
 });
 
@@ -146,9 +140,9 @@ describe("the unseen list", () => {
         const { hass } = fakeHass([WARNINGS, BULLETINS], stored);
         const element = await card(hass);
         expect(pill(element)).toBe("3 new");
-        expect(lines(element)[0]).toBe("New");
+        expect(lines(element)[0]).toBe("New Mark all read");
         expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title w2"]);
-        expect([...root(element).querySelectorAll(".fold.open .from")].map((f) => f.textContent?.trim())).toEqual([
+        expect([...root(element).querySelectorAll(".sect.open .from")].map((f) => f.textContent?.trim())).toEqual([
             "Bulletins",
             "Bulletins",
             "Warnings",
@@ -159,7 +153,7 @@ describe("the unseen list", () => {
         const { hass } = fakeHass([WARNINGS, BULLETINS], stored);
         const element = await card(hass);
         expect(lines(element)).toContain("Bulletins 1 · 2 new");
-        root(element).querySelectorAll<HTMLButtonElement>(".line.feed .switch")[1].click();
+        root(element).querySelectorAll<HTMLButtonElement>("button.gh")[1].click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b1"]);
     });
@@ -171,7 +165,7 @@ describe("the unseen list", () => {
         });
         vi.useFakeTimers({ now: Date.UTC(2026, 10, 12), toFake: ["Date"] });
         const element = await card(hass);
-        const years = [...root(element).querySelectorAll(".fold.open .item")].map((i) => i.querySelector(".year")?.textContent ?? "");
+        const years = [...root(element).querySelectorAll(".sect.open .item")].map((i) => i.querySelector(".year")?.textContent ?? "");
         expect(years).toEqual(["", "", "", "", "2025"]);
     });
 });
@@ -183,15 +177,15 @@ describe("one section open at a time", () => {
             [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2", "b3"],
         });
         const element = await card(hass);
-        const switches = () => root(element).querySelectorAll<HTMLButtonElement>(".switch");
+        const switches = () => root(element).querySelectorAll<HTMLButtonElement>(".cover, button.gh");
         expect(openTitles(element)).toEqual(["Title w2", "Title w1"]);
         switches()[2].click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
-        expect(root(element).querySelectorAll(".fold.open")).toHaveLength(1);
+        expect(root(element).querySelectorAll(".sect.open")).toHaveLength(1);
         switches()[2].click();
         await settle(element);
-        expect(root(element).querySelectorAll(".fold.open")).toHaveLength(0);
+        expect(root(element).querySelectorAll(".sect.open")).toHaveLength(0);
     });
 
     it("puts the rest of a long feed behind a button", async () => {
@@ -200,10 +194,10 @@ describe("one section open at a time", () => {
             [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2", "b3"],
         });
         const element = await card(hass, { items: 2 });
-        root(element).querySelectorAll<HTMLButtonElement>(".switch")[1].click();
+        root(element).querySelectorAll<HTMLButtonElement>(".cover, button.gh")[1].click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3", "Title b2"]);
-        root(element).querySelector<HTMLButtonElement>(".fold.open .more")!.click();
+        root(element).querySelector<HTMLButtonElement>(".sect.open .more")!.click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
     });
@@ -216,7 +210,7 @@ describe("marking by hand", () => {
         vi.useFakeTimers();
         const { hass, data } = fakeHass([WARNINGS, BULLETINS], stored);
         const element = await card(hass, { mark: "manual" });
-        root(element).querySelector<HTMLButtonElement>(".fold.open .item .mark")!.click();
+        root(element).querySelector<HTMLButtonElement>(".sect.open .item .mark")!.click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b2", "Title w2"]);
         expect(data[`${STORE_PREFIX}sensor.bulletins`]).toEqual(["b1"]);
@@ -233,7 +227,7 @@ describe("marking by hand", () => {
         await settle(element);
         expect(writes.map((w) => w.key).sort()).toEqual([`${STORE_PREFIX}sensor.bulletins`, `${STORE_PREFIX}sensor.warnings`]);
         expect(lines(element)[0]).toBe("Nothing new. Latest 10/21");
-        expect(root(element).querySelectorAll(".fold.open")).toHaveLength(0);
+        expect(root(element).querySelectorAll(".sect.open")).toHaveLength(0);
     });
 });
 
@@ -244,18 +238,32 @@ describe("the automatic mode", () => {
         vi.useFakeTimers();
         const { hass } = fakeHass([WARNINGS, BULLETINS], stored);
         const element = await card(hass);
-        const link = root(element).querySelector<HTMLAnchorElement>(".fold.open .item a.title")!;
+        const link = root(element).querySelector<HTMLAnchorElement>(".sect.open .item a.ibtn")!;
         link.addEventListener("click", (event) => event.preventDefault());
         link.click();
         vi.advanceTimersByTime(SAVE_DELAY_MS);
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3"]);
-        expect(root(element).querySelector(".fold.open .item")!.classList.contains("seen")).toBe(true);
+        expect(root(element).querySelector(".sect.open .item")!.classList.contains("seen")).toBe(true);
+        expect(pill(element)).toBeUndefined();
 
         element.remove();
         document.body.append(element);
         await settle(element);
         expect(lines(element)[0]).toBe("Nothing new. Latest 10/21");
+    });
+
+    it("empties the unseen list from the button that marks all read", async () => {
+        const { hass } = fakeHass([WARNINGS, BULLETINS], {
+            [`${STORE_PREFIX}sensor.warnings`]: ["w1"],
+            [`${STORE_PREFIX}sensor.bulletins`]: ["b1"],
+        });
+        const element = await card(hass);
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title w2"]);
+        root(element).querySelector<HTMLButtonElement>(".mark-all")!.click();
+        await settle(element);
+        expect(lines(element)[0]).toBe("Nothing new. Latest 10/21");
+        expect(root(element).querySelectorAll(".sect.open")).toHaveLength(0);
     });
 
     it("brings a new item into the unseen list while the card is open", async () => {
@@ -273,32 +281,81 @@ describe("the automatic mode", () => {
     });
 });
 
+describe("items without a date", () => {
+    it("come after the dated ones among the new, in their feed's own order", async () => {
+        const undated = feed("sensor.bulletins", "Bulletins", [
+            ["u2", "sometime"],
+            ["u1", ""],
+            ["u0", "sometime"],
+        ]);
+        const stored = { [`${STORE_PREFIX}sensor.warnings`]: ["w1"], [`${STORE_PREFIX}sensor.bulletins`]: ["u0"] };
+        const { hass } = fakeHass([undated, WARNINGS], stored);
+        const element = await card(hass, { entities: ["sensor.bulletins", "sensor.warnings"] });
+        expect(openTitles(element)).toEqual(["Title w2", "Title u2", "Title u1"]);
+    });
+});
+
+describe("the least rows", () => {
+    // The header and edges take 78 px, each heading 40 with 10 between two, and an item 50. The new list has a heading too.
+    it("fit the header, a heading per feed and for the new list, and one item", () => {
+        expect(minRows({ entities: ["sensor.a"] })).toBe(4);
+        expect(minRows({ entities: ["sensor.a", "sensor.b"] })).toBe(5);
+        expect(minRows({ entities: ["sensor.a", "sensor.b", "sensor.c", "sensor.d", "sensor.e", "sensor.f"] })).toBe(8);
+    });
+
+    it("refuse a card held lower, and say how many it needs", () => {
+        const element = document.createElement("feeds-card") as FeedsCard;
+        expect(() => element.setConfig({ type: "custom:feeds-card", entities: ["sensor.a", "sensor.b"], rows: 4 })).toThrow("at least 5");
+        expect(() => element.setConfig({ type: "custom:feeds-card", entities: ["sensor.a", "sensor.b"], height: 300 })).toThrow(
+            "at least 312",
+        );
+    });
+});
+
 describe("the configuration", () => {
     it("shows its picker stub with no feed sensor as a hint", async () => {
         const { hass } = fakeHass([]);
         const stub = (customElements.get("feeds-card") as unknown as typeof FeedsCard).getStubConfig(hass);
         expect(stub).toEqual({ entities: [] });
         const element = await card(hass, stub as Partial<FeedsCardConfig>);
-        expect(element.shadowRoot!.querySelector(".line.none")?.textContent?.trim()).toBe(
+        expect(element.shadowRoot!.querySelector(".empty.none")?.textContent?.trim()).toBe(
             "No feeds yet. Add a feed sensor in the card's settings.",
         );
     });
 
-    it("needs a usable feed when one is given", () => {
+    it("refuses what it can't use, and names the option", () => {
         const element = document.createElement("feeds-card") as FeedsCard;
-        expect(() => element.setConfig({ type: "custom:feeds-card", entities: [""] })).toThrow();
-        expect(() => element.setConfig({ type: "custom:feeds-card", entities: ["sensor.a"], mark: "never" as "auto" })).toThrow();
-        expect(() => element.setConfig({ type: "custom:feeds-card", entities: ["sensor.a"], items: 0 })).toThrow();
+        const set = (config: Record<string, unknown>) => () =>
+            element.setConfig({ type: "custom:feeds-card", entities: ["sensor.a"], ...config } as FeedsCardConfig);
+        expect(set({ entities: [""] })).toThrow("at least one feed sensor");
+        expect(set({ entities: ["sensor.a", { entity: "sensor.a", name: "Again" }] })).toThrow("sensor.a is in entities twice");
+        expect(set({ mark: "never" })).toThrow("mark must be");
+        expect(set({ items: 0 })).toThrow("items must be");
+        expect(set({ group_look: "card" })).toThrow("group_look");
+        expect(set({ scroll: "page" })).toThrow("scroll");
+        expect(set({ list_rows: 1.5 })).toThrow("list_rows");
+    });
+
+    it("refuses the options of 1.x by name", () => {
+        const element = document.createElement("feeds-card") as FeedsCard;
+        expect(() =>
+            element.setConfig({
+                type: "custom:feeds-card",
+                entities: ["sensor.a"],
+                height_mode: "max",
+                row_step: "half",
+            } as FeedsCardConfig),
+        ).toThrow("height_mode, row_step");
     });
 
     it("always has a title, its own or the default, and no pill while nothing is new", async () => {
         const { hass } = fakeHass([WARNINGS, BULLETINS]);
         const element = await card(hass);
-        expect(root(element).querySelector(".hd-title")?.textContent).toBe("Feeds");
+        expect(root(element).querySelector(".look-title")?.textContent).toBe("Feeds");
         expect(pill(element)).toBeUndefined();
         element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings"], title: "Security" });
         await settle(element);
-        expect(root(element).querySelector(".hd-title")?.textContent).toBe("Security");
+        expect(root(element).querySelector(".look-title")?.textContent).toBe("Security");
     });
 
     it("says a feed's sensor is unavailable when it has no entries", async () => {
@@ -348,7 +405,7 @@ describe("marking items seen on screen", () => {
         FakeObserver.last = undefined;
     });
 
-    const newItem = (element: FeedsCard) => root(element).querySelector<HTMLElement>(".fold.open .item.new")!;
+    const newItem = (element: FeedsCard) => root(element).querySelector<HTMLElement>(".sect.open .item.new")!;
 
     it("marks an item seen once most of it has been on screen for a second and a half, and keeps it in the list", async () => {
         const { hass, data } = fakeHass([WARNINGS, BULLETINS], stored);
@@ -430,21 +487,30 @@ describe("the store", () => {
             [`${STORE_PREFIX}sensor.bulletins`]: ["b1"],
         });
         const element = await card(hass, { mark: "manual" });
-        root(element).querySelector<HTMLButtonElement>(".fold.open .item .mark")!.click();
+        root(element).querySelector<HTMLButtonElement>(".sect.open .item .mark")!.click();
         element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings"], mark: "manual" });
         await settle(element);
         vi.advanceTimersByTime(SAVE_DELAY_MS);
         expect(data[`${STORE_PREFIX}sensor.bulletins`]).toEqual(["b3", "b1"]);
     });
 
-    it("doesn't subscribe again when an answer comes after the card was removed", async () => {
-        const { hass, subscribed, answerAll } = fakeHass([WARNINGS, BULLETINS], {}, { answer: false });
+    it("drops an answer that comes after the card was removed", async () => {
+        const stored = { [`${STORE_PREFIX}sensor.warnings`]: ["w1"], [`${STORE_PREFIX}sensor.bulletins`]: ["b3", "b2", "b1"] };
+        const { hass, subscribed, answerAll } = fakeHass([WARNINGS, BULLETINS], stored, { answer: false });
         const element = await card(hass);
         expect(subscribed).toHaveLength(2);
         element.remove();
         answerAll();
         await settle(element);
         expect(subscribed).toHaveLength(2);
+        // Back on the page it asks again, and knows nothing until the new answers come.
+        document.body.append(element);
+        await settle(element);
+        expect(subscribed).toHaveLength(4);
+        expect(pill(element)).toBeUndefined();
+        answerAll();
+        await settle(element);
+        expect(pill(element)).toBe("1 new");
     });
 
     it("follows nothing while removed, even when it is handed a new hass", async () => {
@@ -465,7 +531,7 @@ describe("opening a link", () => {
         vi.useFakeTimers();
         const { hass, data } = fakeHass([WARNINGS, BULLETINS], stored);
         const element = await card(hass, { mark: "manual" });
-        const link = () => root(element).querySelector<HTMLAnchorElement>(".fold.open .item a.title")!;
+        const link = () => root(element).querySelector<HTMLAnchorElement>(".sect.open .item a.ibtn")!;
         link().dispatchEvent(new MouseEvent("auxclick", { button: 2, bubbles: true }));
         vi.advanceTimersByTime(SAVE_DELAY_MS);
         expect(data[`${STORE_PREFIX}sensor.bulletins`]).toEqual(["b1", "b2"]);
@@ -483,7 +549,7 @@ describe("the open section", () => {
             [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2", "b3"],
         });
         const element = await card(hass);
-        root(element).querySelectorAll<HTMLButtonElement>(".line.feed .switch")[1].click();
+        root(element).querySelectorAll<HTMLButtonElement>("button.gh")[1].click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
         element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings"] });

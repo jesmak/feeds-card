@@ -100,3 +100,40 @@ export function keptSeen(stored: readonly string[], seen: ReadonlySet<string>, c
     const gone = stored.filter((key) => !inFeed.has(key));
     return [...current.filter((item) => seen.has(item.key)).map((item) => item.key), ...gone].slice(0, SEEN_KEPT);
 }
+
+/** Home Assistant's own colours, which the theme sets as `--<name>-color`. Any other value is taken as a CSS colour. */
+const THEME_COLORS = new Set([
+    "primary",
+    "accent",
+    "disabled",
+    "red",
+    "pink",
+    "purple",
+    "deep-purple",
+    "indigo",
+    "blue",
+    "light-blue",
+    "cyan",
+    "teal",
+    "green",
+    "light-green",
+    "lime",
+    "yellow",
+    "amber",
+    "orange",
+    "deep-orange",
+    "brown",
+    "light-grey",
+    "grey",
+    "dark-grey",
+    "blue-grey",
+    "black",
+    "white",
+]);
+
+export function cssColor(color: string | undefined): string | undefined {
+    if (!color) {
+        return undefined;
+    }
+    return THEME_COLORS.has(color) ? `var(--${color}-color)` : color;
+}

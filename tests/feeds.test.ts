@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SEEN_KEPT } from "../src/const";
-import { feedConfigs, keptSeen, parseTime, readItems } from "../src/feeds";
+import { cssColor, feedConfigs, keptSeen, parseTime, readItems } from "../src/feeds";
 import type { HassEntity } from "../src/hass";
 import type { Item } from "../src/types";
 // What the feedparser integration's own sensor (0.1.12) writes for a made-up feed, with its default date_format and with ISO 8601.
@@ -144,5 +144,14 @@ describe("feedConfigs", () => {
         ]);
         expect(feedConfigs("sensor.a")).toEqual([{ entity: "sensor.a" }]);
         expect(feedConfigs(undefined)).toEqual([]);
+    });
+});
+
+describe("a feed's colour", () => {
+    it("is the theme's variable for one of Home Assistant's colour names, and itself otherwise", () => {
+        expect(cssColor("deep-orange")).toBe("var(--deep-orange-color)");
+        expect(cssColor("#d08770")).toBe("#d08770");
+        expect(cssColor("rebeccapurple")).toBe("rebeccapurple");
+        expect(cssColor("")).toBeUndefined();
     });
 });

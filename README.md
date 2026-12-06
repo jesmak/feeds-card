@@ -6,8 +6,8 @@ above them.
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
 <p>
-<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/new-light.png#gh-light-mode-only" width="400" alt="Three new items from two feeds above the feeds' folded lists, each with its date, its feed and a button to mark it read">
-<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/new-dark.png#gh-dark-mode-only" width="400" alt="Three new items from two feeds above the feeds' folded lists, each with its date, its feed and a button to mark it read">
+<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/new-light.png#gh-light-mode-only" width="400" alt="Three new items from two feeds on a panel above the feeds' folded panels, each with its date, its feed, a button that opens it and one that marks it read">
+<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/new-dark.png#gh-dark-mode-only" width="400" alt="Three new items from two feeds on a panel above the feeds' folded panels, each with its date, its feed, a button that opens it and one that marks it read">
 <img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/nothing-new-light.png#gh-light-mode-only" width="400" alt="Nothing new, a line with the date of the latest item and two folded feeds">
 <img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/nothing-new-dark.png#gh-dark-mode-only" width="400" alt="Nothing new, a line with the date of the latest item and two folded feeds">
 </p>
@@ -49,50 +49,57 @@ setup form.
 
 ## Options
 
-| Name               | Type   | Description                                                                                                                                                                                                                                                                    | Default                                                                         |
-| ------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `type`             | string | `custom:feeds-card`                                                                                                                                                                                                                                                            | required                                                                        |
-| `entities`         | list   | The feed sensors, each a list of its own. An entity id, or an object with `entity`, `name` to replace the sensor's name and `color` for the feed, any CSS colour                                                                                                               | required                                                                        |
-| `title`            | string | Shown at the top of the card, with the number of new items beside it                                                                                                                                                                                                           | Feeds, translated                                                               |
-| `icon`             | string | An icon before the title                                                                                                                                                                                                                                                       |                                                                                 |
-| `mark`             | string | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                                                                              | `auto`                                                                          |
-| `items`            | number | How many items a feed's list shows. The rest are behind Show all                                                                                                                                                                                                               | `5`                                                                             |
-| `attribute`        | string | The sensor attribute that holds the entries                                                                                                                                                                                                                                    | `entries`                                                                       |
-| `height_mode`      | string | How tall the card is. `auto` fits its content, `fixed` keeps it at `height`, `max` lets it grow up to `max_height`. In `fixed` and `max` the open list scrolls. A height in grid rows, set in the layout tab of a sections view, is used instead                               | `fixed` when `height` is set, `max` when only `max_height` is, otherwise `auto` |
-| `height`           | number | The card's height in pixels, for `fixed`                                                                                                                                                                                                                                       |                                                                                 |
-| `max_height`       | number | The card's greatest height in pixels, for `max`                                                                                                                                                                                                                                |                                                                                 |
-| `row_step`         | string | How the card rounds its height on automatic rows in a sections view, with `height_mode` at `auto` or `max`. `full` ends it on whole rows, `half` on half rows, which saves up to half a row but can leave the cards under it half a row off the rows of the sections beside it | `full`                                                                          |
-| `scroll_indicator` | string | How the open list shows that there are more items when it scrolls in a card held to a height. `both` fades the edges where the list runs on and shows a thin scrollbar, `fade` only fades the edges, `scrollbar` only shows the scrollbar                                      | `both`                                                                          |
+| Name             | Type    | Description                                                                                                                                                                                                             | Default           |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `type`           | string  | `custom:feeds-card`                                                                                                                                                                                                     | required          |
+| `entities`       | list    | The feed sensors, each a list of its own. An entity id, or an object with `entity`, `name` to replace the sensor's name and `color` for the feed, one of Home Assistant's colour names such as `red`, or any CSS colour | required          |
+| `title`          | string  | Shown at the top of the card, with the number of new items beside it                                                                                                                                                    | Feeds, translated |
+| `icon`           | string  | An icon before the title                                                                                                                                                                                                |                   |
+| `mark`           | string  | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                       | `auto`            |
+| `items`          | number  | How many items a feed's list shows. The rest open from a line under them                                                                                                                                                | `5`               |
+| `attribute`      | string  | The sensor attribute that holds the entries                                                                                                                                                                             | `entries`         |
+| `group_look`     | string  | How the feeds are drawn. `panel` sets each on a panel of its own, `plain` shows only their headings, with a line between them                                                                                           | `panel`           |
+| `scroll`         | string  | What scrolls when the card has less room than its content. `section` scrolls the open feed under the headings, which stay in view, `list` scrolls the whole list                                                        | `section`         |
+| `list_rows`      | number  | The greatest height of what scrolls, in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes))                                                                               | `4`               |
+| `hide_scrollbar` | boolean | Hides the scrollbar of what scrolls. Its edge still fades where there is more                                                                                                                                           | `false`           |
+| `rows`           | number  | Holds the card to this many rows of a sections view, where there is no layout tab ([Sizes](#sizes))                                                                                                                     |                   |
+| `height`         | number  | Holds the card to this many pixels, for a dashboard fitted by the pixel. `rows` wins over it                                                                                                                            |                   |
 
-Every option is in the visual editor, except `height_mode`, `height` and `max_height`, which are set in YAML. In a
-sections view the layout tab sets the card's height. They are for where there is no layout tab, such as a masonry or
-panel view, or a stack or other card the card is inside, even in a sections view. A feed without a colour of its own
-gets one from the theme's palette, in the order the feeds are given.
+Every option is in the visual editor, except `hide_scrollbar`, `rows` and `height`, which are set in YAML. In a
+sections view the layout tab sets the card's rows. `rows` and `height` are for where there is no layout tab, such as a masonry or panel view, or a stack or
+other card the card is inside, even in a sections view. A feed without a colour of its own gets one from the theme's
+palette, in the order the feeds are given.
 
 ## What it shows
 
-Under the title come the new items, then a line for each feed with its colour, its name, how many items its own list
-has and, when some of its items are among the new ones, how many. One of these is open at a time, and opening another
-folds it. While there are new items, their list is open. Each item has its date as a badge, the day large and the month under it, with the year only when
-it isn't this year's, and its title as a link. A new item also names its feed, as the list mixes them.
+Under the title come the new items, then each feed, its heading with the feed's colour, its name, how
+many items its own list has and, when some of its items are among the new ones, how many. One of these is open at a
+time, and opening another folds it. While there are new items, their list is open, and their number is beside the
+title. Each item has its date in a frame, the day with the month under it and the year only when it isn't this year's,
+a line in its feed's colour, its title, and a button that opens its link. A new item's date has a coloured frame, and
+the item also names its feed, as the list mixes them.
 
-A feed's list shows its items newest first, up to `items`, and a button shows the rest. Items in the new list aren't
-repeated in their feed's.
+A feed's list shows its items newest first, up to `items`, and a line under them opens the rest. Items in the new list
+aren't repeated in their feed's.
 
-When nothing is new, the list shrinks to one line with the date of the latest item of all.
+When nothing is new, there is no list of new items, and a line under the title gives the date of the latest item of
+all.
 
 ### Marking items seen
 
 With `mark: auto`, an item is seen once most of it has been on screen for a second and a half, while the page is in
-view. Its badge turns into an outline, and the item stays where it is until the card is next loaded, such as when you
-come back to the view, so the list doesn't move under you while you read. An item scrolled away inside the card or in
-a folded list isn't on screen.
+view. Its date's frame loses its colour and it is no longer counted as new, and the item stays where it is until the
+card is next loaded, such as when you come back to the view, so the list doesn't move under you while you read. An item
+scrolled away inside the card or in a folded list isn't on screen.
 
-<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/seen-light.png#gh-light-mode-only" width="490" alt="Three new items with outlined badges, seen and waiting to move to their feeds">
-<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/seen-dark.png#gh-dark-mode-only" width="490" alt="Three new items with outlined badges, seen and waiting to move to their feeds">
+<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/seen-light.png#gh-light-mode-only" width="490" alt="Three items in the new list with plain date frames and no count beside the title, seen and waiting to move to their feeds">
+<img src="https://raw.githubusercontent.com/jesmak/feeds-card/main/docs/images/seen-dark.png#gh-dark-mode-only" width="490" alt="Three items in the new list with plain date frames and no count beside the title, seen and waiting to move to their feeds">
 
-With `mark: manual`, each new item has a button that marks it read, and Mark all read marks them all. A marked item
-moves to its feed at once.
+With `mark: manual`, each new item has a button that marks it read, and a marked item moves to its feed at once. On a
+card narrower than 400 pixels that button is under the one that opens the link.
+
+Mark all read, on the new list's heading, marks every new item and empties the list, in both modes. On a card narrower
+than 300 pixels it is an icon.
 
 The first time you load a feed, everything already in it counts as seen, so the new list starts empty rather than
 holding the whole feed. Each Home Assistant user has their own seen items, kept per feed sensor, so two cards showing
@@ -100,13 +107,41 @@ the same feed agree.
 
 ### Sizes
 
-In a sections view the card takes 12 columns by default and at least 9, and grows as tall as its open list. On
-automatic rows it ends on whole rows, and any room left over goes under the title. With `row_step: half` it ends on
-half rows instead.
+In a sections view the card takes 12 columns by default and at least 9. Below 400 pixels the card's padding is
+smaller.
 
-Held to a height, by rows set in the layout tab or by `height` or `max_height`, the title and the lines stay where they
-are and the open list scrolls in what is left. The card never gets lower than the title, every line and the first item
-of the open list need at the width its columns allow. Titles wrap, so a long one makes the list scroll further.
+The card's height follows its content, as long as nothing holds it. With nothing open it is its title and the feeds'
+headings. The open feed grows to `list_rows` rows of a sections view, four by default, and scrolls from there on,
+under the headings. With `scroll: list` the whole list scrolls instead, headings included, and `list_rows` is the
+list's greatest height. In a sections view the card always ends on a whole row.
+
+The card is held to a height by rows set in the layout tab of a sections view, or by `rows` where there is no layout
+tab. Then it is that tall whatever it shows, and what scrolls has the room the rest leaves. The fewest rows fit the
+title, every heading and one item, so they grow with the number of feeds, and are five for two feeds. Outside a sections
+view a row is 56 pixels with 8 pixels between two, so five rows are 312 pixels. `height` holds the card in pixels
+instead, from the height of its fewest rows up. A card held lower than its fewest rows, as `grid_options` in YAML can
+hold it, scrolls its whole list, as the open feed would have no room under the headings.
+
+The title and the headings keep to one line each, cut short with an ellipsis when they are longer, with the whole text
+as a tooltip. The items' titles wrap, so a long one makes its list scroll further.
+
+## Upgrading from 1.x
+
+A card with `height_mode`, `max_height`, `row_step` or `scroll_indicator` shows an error that names them until they are
+removed.
+
+- **`height_mode: max` with `max_height`** becomes `list_rows`, the open feed's greatest height in rows of 64 pixels.
+  The card still follows its content.
+- **`height_mode: fixed` with `height`** keeps its `height` once `height_mode` is removed. Rows in the layout tab of a
+  sections view, or `rows` elsewhere, do the same in whole rows, where a row is 64 pixels less the last one's 8. A card
+  that had `height: 312` is as tall with `rows: 5`.
+- **`height_mode: auto`** is simply removed. The card follows its content, the open feed up to `list_rows` rows.
+- **`row_step`** has nothing in its place. The card ends on whole rows.
+- **`scroll_indicator: fade`** becomes `hide_scrollbar: true`. The other two values have nothing in their place, as
+  what scrolls now always fades its edge and shows its scrollbar.
+
+Each feed is now drawn on a panel. `group_look: plain` brings back the bare headings. An item's title is no longer a
+link, and a button at the item's end opens it. Mark all read is there in the automatic mode too.
 
 ## Examples
 
@@ -121,7 +156,7 @@ entities:
     name: City notices
   - entity: sensor.security_advisories
     name: Security advisories
-    color: "#d08770"
+    color: red
 ```
 
 ### Marked read by hand, with longer lists
@@ -140,12 +175,12 @@ The card reads a list of entries from an attribute of each sensor, `entries` unl
 shape the Feed entries and feedparser integrations write. Each entry is an object, of which the card reads these
 fields.
 
-| Field       | What the card does with it                                                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------------------------- |
-| `title`     | The item's title. An entry without one is titled by its link                                                         |
-| `link`      | Where the title leads, when it is an http or https address. An entry with neither a title nor a link is left out     |
-| `id`        | What the item is remembered by. Without it the link, and without that the title                                      |
-| `published` | The item's date, or `updated` when there is none. ISO 8601, RFC 822 as in RSS, or seconds or milliseconds since 1970 |
+| Field       | What the card does with it                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `title`     | The item's title. An entry without one is titled by its link                                                            |
+| `link`      | What the item's button opens, when it is an http or https address. An entry with neither a title nor a link is left out |
+| `id`        | What the item is remembered by. Without it the link, and without that the title                                         |
+| `published` | The item's date, or `updated` when there is none. ISO 8601, RFC 822 as in RSS, or seconds or milliseconds since 1970    |
 
 A date without a four-digit year is left out, as a browser would make up a year of its own for it. feedparser's
 default `date_format` has none, so with feedparser set `date_format: "%Y-%m-%dT%H:%M:%S%z"` for each feed. Feed entries
@@ -176,23 +211,23 @@ npm run check
 `npm run check` typechecks, lints, checks formatting, runs the tests and builds `dist/feeds-card.js`, which is the file
 the Marketplace installs and is committed to the repository.
 
-| Path                       | What it contains                                                              |
-| -------------------------- | ----------------------------------------------------------------------------- |
-| `src/feeds-card.ts`        | The card itself                                                               |
-| `src/editor.ts`            | The visual editor                                                             |
-| `src/feeds.ts`             | Reading a feed sensor's entries and their dates                               |
-| `src/seen.ts`              | Keeping what each user has seen in Home Assistant                             |
-| `src/types.ts`             | The card's options and the shapes of what it shows                            |
-| `src/const.ts`             | Defaults, timings and the feeds' colours                                      |
-| `src/hass.ts`              | The few Home Assistant types the card needs                                   |
-| `src/height.ts`            | The height mode, shared with the author's other cards                         |
-| `src/rows.ts`              | Rounding to the rows of a sections view, shared with the author's other cards |
-| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards        |
-| `src/localize/localize.ts` | Finding the viewer's language and its texts                                   |
-| `scripts/build.mjs`        | The esbuild build                                                             |
-| `src/localize/languages/`  | The card's texts, one JSON file per language                                  |
-| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                      |
-| `tests/`                   | Tests, run with vitest                                                        |
+| Path                       | What it contains                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| `src/feeds-card.ts`        | The card itself                                                                        |
+| `src/editor.ts`            | The visual editor                                                                      |
+| `src/feeds.ts`             | Reading a feed sensor's entries and their dates                                        |
+| `src/seen.ts`              | Keeping what each user has seen in Home Assistant                                      |
+| `src/types.ts`             | The card's options and the shapes of what it shows                                     |
+| `src/const.ts`             | Defaults, timings and the feeds' colours                                               |
+| `src/hass.ts`              | The few Home Assistant types the card needs                                            |
+| `src/list-size.ts`         | The card's height in the rows of a sections view, shared with the author's other cards |
+| `src/look.ts`              | The header and the scrollbar, shared with the author's other cards                     |
+| `src/fade.ts`              | The fading edges of what scrolls, shared with the author's other cards                 |
+| `src/localize/localize.ts` | Finding the viewer's language and its texts                                            |
+| `scripts/build.mjs`        | The esbuild build                                                                      |
+| `src/localize/languages/`  | The card's texts, one JSON file per language                                           |
+| `docs/screenshots.json`    | The made-up data the README's screenshots are taken from                               |
+| `tests/`                   | Tests, run with vitest                                                                 |
 
 ## Contributing
 

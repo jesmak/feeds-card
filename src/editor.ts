@@ -10,7 +10,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { DEFAULT_ITEMS } from "./const";
 import { feedConfigs, feedSensors } from "./feeds";
 import type { HomeAssistant } from "./hass";
-import { DEFAULT_LIST_ROWS } from "./list-size";
+import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
 import { GROUP_LOOKS, SCROLL_MODES } from "./types";
 import type { FeedConfig, FeedsCardConfig } from "./types";
@@ -57,7 +57,7 @@ function feedsSchema(hass: HomeAssistant, attribute: string, text: (key: string)
 }
 
 /** A dropdown that can't be empty is required, which takes its clear button off. */
-function optionsSchema(text: (key: string) => string) {
+function optionsSchema(text: (key: string) => string, held: boolean) {
     const select = (name: string, values: string[]) => ({
         name,
         required: true,
@@ -69,7 +69,8 @@ function optionsSchema(text: (key: string) => string) {
         { name: "attribute", selector: { text: {} } },
         select("group_look", GROUP_LOOKS),
         select("scroll", SCROLL_MODES),
-        { name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } },
+        // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
+        ...(held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]),
     ];
 }
 
@@ -137,7 +138,7 @@ export class FeedsCardEditor extends LitElement {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key))}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config ?? {}, "grid") !== "")}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}

@@ -1093,7 +1093,7 @@ function feedsSchema(hass, attribute, text2) {
     }
   ];
 }
-function optionsSchema(text2) {
+function optionsSchema(text2, held) {
   const select = (name, values) => ({
     name,
     required: true,
@@ -1105,7 +1105,8 @@ function optionsSchema(text2) {
     { name: "attribute", selector: { text: {} } },
     select("group_look", GROUP_LOOKS),
     select("scroll", SCROLL_MODES),
-    { name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }
+    // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
+    ...held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]
   ];
 }
 function formData(config) {
@@ -1165,7 +1166,7 @@ var FeedsCardEditor = class extends i4 {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key))}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config ?? {}, "grid") !== "")}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}

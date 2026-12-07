@@ -152,7 +152,18 @@ export class FeedsCard extends LitElement {
         if (!config || (!empty && feedConfigs(config.entities).length === 0)) {
             throw error("common.invalid_configuration");
         }
-        const entities = feedConfigs(config.entities).map((feed) => feed.entity);
+        // A quoted "false" would otherwise count as set, and a number as a text would fail later.
+        const typed = (value: unknown, type: string) => value == null || typeof value === type;
+        const feeds = feedConfigs(config.entities);
+        const wrong =
+            ["title", "icon", "attribute"].find((key) => !typed(config[key], "string")) ??
+            (typed(config.hide_scrollbar, "boolean") ? undefined : "hide_scrollbar") ??
+            (feeds.every((feed) => typed(feed.name, "string")) ? undefined : "name") ??
+            (feeds.every((feed) => typed(feed.color, "string")) ? undefined : "color");
+        if (wrong) {
+            throw error("common.invalid_type", { option: wrong });
+        }
+        const entities = feeds.map((feed) => feed.entity);
         const twice = entities.find((entity, index) => entities.indexOf(entity) !== index);
         if (twice) {
             throw error("common.duplicate_entity", { entity: twice });
@@ -352,8 +363,10 @@ export class FeedsCard extends LitElement {
             return nothing;
         }
         const open = this.openSection();
-        // The card always has a title, as the count of unseen items is a pill beside it.
-        const title = this.config.title || this.text("common.title");
+        // Set empty or to spaces, the way to have none in the editor, the card has no title, and what is new takes its
+        // place beside the icon.
+        const untitled = typeof this.config.title === "string" && this.config.title.trim() === "";
+        const title = this.config.title ?? this.text("common.title");
         // Those seen since the card was loaded stay in the list, and are no longer counted as new.
         const fresh = this.unseen.filter((u) => !u.seen).length;
         const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
@@ -364,12 +377,7 @@ export class FeedsCard extends LitElement {
         }
         return html`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                <div class="look-header">
-                    ${this.config.icon ? html`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : nothing}
-                    <div class="look-title" title=${title}>${title}</div>
-                    ${fresh > 0 ? html`<span class="pill">${count}</span>` : nothing}
-                </div>
-                ${quiet ? html`<div class="look-sub" title=${quiet}>${quiet}</div>` : nothing}
+                ${untitled ? this.statusHeader(fresh > 0 ? count : quiet) : this.header(title, fresh > 0 ? count : undefined, quiet)}
                 ${
                     this.feeds.length === 0
                         ? html`<div class="empty none">${this.text("common.no_feeds")}</div>`
@@ -380,6 +388,31 @@ export class FeedsCard extends LitElement {
                 }
             </ha-card>
         `;
+    }
+
+    private disc(): TemplateResult | typeof nothing {
+        return this.config?.icon ? html`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : nothing;
+    }
+
+    /** The title with the count of new items beside it, and under it the line that says nothing is new. */
+    private header(title: string, count: string | undefined, quiet: string | undefined): TemplateResult {
+        return html`<div class="look-header">
+                ${this.disc()}
+                <div class="look-title" title=${title}>${title}</div>
+                ${count ? html`<span class="pill">${count}</span>` : nothing}
+            </div>
+            ${quiet ? html`<div class="look-sub" title=${quiet}>${quiet}</div>` : nothing}`;
+    }
+
+    /** With no title, what is new, or that nothing is, stands in its place. With neither and no icon there is no header. */
+    private statusHeader(status: string | undefined): TemplateResult | typeof nothing {
+        if (!status && !this.config?.icon) {
+            return nothing;
+        }
+        return html`<div class="look-header">
+            ${this.disc()}
+            <div class="look-title status" title=${status ?? ""}>${status ?? ""}</div>
+        </div>`;
     }
 
     /** A section's content, which is what scrolls when only the open section does. */
@@ -481,36 +514,47 @@ export class FeedsCard extends LitElement {
         const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
         const open = this.text("common.open_link");
         const read = this.text("common.mark_read");
+        // The button that marks an item read is only on the list of new items, when they are marked by hand.
+        const marks = from && this.mode() === "manual";
         return html`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
                 ${from ? html`<div class="from" title=${feed.name}>${feed.name}</div>` : nothing}
                 <div class="ti">${item.title}</div>
             </div>
-            <div class="act">
-                ${
-                    item.link
-                        ? html`<a
-                              class="ibtn"
-                              href=${item.link}
-                              target="_blank"
-                              rel="noreferrer"
-                              title=${open}
-                              aria-label=${open}
-                              @click=${() => this.markSeen(feed, [item.key])}
-                              @auxclick=${(event: MouseEvent) => event.button === 1 && this.markSeen(feed, [item.key])}
-                              ><ha-icon icon="mdi:open-in-new"></ha-icon
-                          ></a>`
-                        : nothing
-                }
-                ${
-                    from && this.mode() === "manual"
-                        ? html`<button class="ibtn mark" title=${read} aria-label=${read} @click=${() => this.markSeen(feed, [item.key])}>
-                              <ha-icon icon="mdi:check"></ha-icon>
-                          </button>`
-                        : nothing
-                }
-            </div>
+            ${
+                item.link || marks
+                    ? html`<div class="act">
+                          ${
+                              item.link
+                                  ? html`<a
+                                        class="ibtn"
+                                        href=${item.link}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title=${open}
+                                        aria-label=${open}
+                                        @click=${() => this.markSeen(feed, [item.key])}
+                                        @auxclick=${(event: MouseEvent) => event.button === 1 && this.markSeen(feed, [item.key])}
+                                        ><ha-icon icon="mdi:open-in-new"></ha-icon
+                                    ></a>`
+                                  : nothing
+                          }
+                          ${
+                              marks
+                                  ? html`<button
+                                        class="ibtn mark"
+                                        title=${read}
+                                        aria-label=${read}
+                                        @click=${() => this.markSeen(feed, [item.key])}
+                                    >
+                                        <ha-icon icon="mdi:check"></ha-icon>
+                                    </button>`
+                                  : nothing
+                          }
+                      </div>`
+                    : nothing
+            }
         </div>`;
     }
 
@@ -577,6 +621,11 @@ export class FeedsCard extends LitElement {
      */
     private watchSeen(): void {
         if (this.mode() !== "auto" || typeof IntersectionObserver === "undefined") {
+            // Items watched before the card was set to manual are let go, with their timers.
+            this.seenObserver?.disconnect();
+            this.seenObserver = undefined;
+            this.seenTimers.forEach((timer) => window.clearTimeout(timer));
+            this.seenTimers.clear();
             return;
         }
         this.seenObserver ??= new IntersectionObserver(
@@ -821,6 +870,13 @@ export class FeedsCard extends LitElement {
                 .more:focus-visible {
                     outline-offset: -2px;
                     border-radius: 4px;
+                }
+
+                /* With no title, what is new stands in its place beside the icon, at its own size. */
+                .look-title.status {
+                    font-size: 12px;
+                    line-height: 16px;
+                    color: var(--secondary-text-color);
                 }
 
                 /* The count of new items beside the title. */
@@ -1194,10 +1250,6 @@ export class FeedsCard extends LitElement {
                     margin-right: -1px;
                 }
 
-                .act:empty {
-                    display: none;
-                }
-
                 /* A round icon button: an item's link and its mark. */
                 .ibtn {
                     flex: none;
@@ -1248,7 +1300,8 @@ export class FeedsCard extends LitElement {
                         color: var(--primary-text-color);
                     }
 
-                    .tbtn:hover {
+                    .tbtn:hover,
+                    .more:hover {
                         text-decoration: underline;
                     }
                 }

@@ -900,6 +900,7 @@ var en_default = {
     name: "Feeds card",
     description: "RSS and Atom feeds grouped into lists of their own",
     invalid_configuration: "Invalid configuration. Give at least one feed sensor in entities.",
+    invalid_type: "Invalid configuration. {option} has a value of the wrong kind.",
     duplicate_entity: "The feed sensor {entity} is in entities twice. Remove one of them.",
     invalid_mark: "Invalid marking. mark must be auto or manual.",
     invalid_items: "Invalid number of items. items must be a positive whole number.",
@@ -963,6 +964,7 @@ var fi_default = {
     name: "Sy\xF6tekortti",
     description: "RSS- ja Atom-sy\xF6tteet ryhmiteltyn\xE4 omina listoinaan",
     invalid_configuration: "Virheelliset asetukset. Anna v\xE4hint\xE4\xE4n yksi sy\xF6tteen anturi kohdassa entities.",
+    invalid_type: "Virheelliset asetukset. Asetuksen {option} arvo on v\xE4\xE4r\xE4\xE4 tyyppi\xE4.",
     duplicate_entity: "Sy\xF6tteen anturi {entity} on kohdassa entities kahdesti. Poista niist\xE4 toinen.",
     invalid_mark: "Virheellinen merkint\xE4tapa. Merkint\xE4tavan (mark) on oltava auto tai manual.",
     invalid_items: "Virheellinen m\xE4\xE4r\xE4. M\xE4\xE4r\xE4n (items) on oltava positiivinen kokonaisluku.",
@@ -1628,7 +1630,13 @@ var FeedsCard = class extends i4 {
     if (!config || !empty && feedConfigs(config.entities).length === 0) {
       throw error("common.invalid_configuration");
     }
-    const entities = feedConfigs(config.entities).map((feed) => feed.entity);
+    const typed = (value, type) => value == null || typeof value === type;
+    const feeds = feedConfigs(config.entities);
+    const wrong = ["title", "icon", "attribute"].find((key) => !typed(config[key], "string")) ?? (typed(config.hide_scrollbar, "boolean") ? void 0 : "hide_scrollbar") ?? (feeds.every((feed) => typed(feed.name, "string")) ? void 0 : "name") ?? (feeds.every((feed) => typed(feed.color, "string")) ? void 0 : "color");
+    if (wrong) {
+      throw error("common.invalid_type", { option: wrong });
+    }
+    const entities = feeds.map((feed) => feed.entity);
     const twice = entities.find((entity, index) => entities.indexOf(entity) !== index);
     if (twice) {
       throw error("common.duplicate_entity", { entity: twice });
@@ -1803,7 +1811,8 @@ var FeedsCard = class extends i4 {
       return A;
     }
     const open = this.openSection();
-    const title = this.config.title || this.text("common.title");
+    const untitled = typeof this.config.title === "string" && this.config.title.trim() === "";
+    const title = this.config.title ?? this.text("common.title");
     const fresh = this.unseen.filter((u5) => !u5.seen).length;
     const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
     const quiet = this.unseen.length === 0 && this.feeds.length > 0 ? this.nothingNew() : void 0;
@@ -1813,18 +1822,35 @@ var FeedsCard = class extends i4 {
     }
     return b2`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                <div class="look-header">
-                    ${this.config.icon ? b2`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : A}
-                    <div class="look-title" title=${title}>${title}</div>
-                    ${fresh > 0 ? b2`<span class="pill">${count}</span>` : A}
-                </div>
-                ${quiet ? b2`<div class="look-sub" title=${quiet}>${quiet}</div>` : A}
+                ${untitled ? this.statusHeader(fresh > 0 ? count : quiet) : this.header(title, fresh > 0 ? count : void 0, quiet)}
                 ${this.feeds.length === 0 ? b2`<div class="empty none">${this.text("common.no_feeds")}</div>` : b2`<div class=${list.join(" ")}>
                               ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : A}
                               ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
                           </div>`}
             </ha-card>
         `;
+  }
+  disc() {
+    return this.config?.icon ? b2`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : A;
+  }
+  /** The title with the count of new items beside it, and under it the line that says nothing is new. */
+  header(title, count, quiet) {
+    return b2`<div class="look-header">
+                ${this.disc()}
+                <div class="look-title" title=${title}>${title}</div>
+                ${count ? b2`<span class="pill">${count}</span>` : A}
+            </div>
+            ${quiet ? b2`<div class="look-sub" title=${quiet}>${quiet}</div>` : A}`;
+  }
+  /** With no title, what is new, or that nothing is, stands in its place. With neither and no icon there is no header. */
+  statusHeader(status) {
+    if (!status && !this.config?.icon) {
+      return A;
+    }
+    return b2`<div class="look-header">
+            ${this.disc()}
+            <div class="look-title status" title=${status ?? ""}>${status ?? ""}</div>
+        </div>`;
   }
   /** A section's content, which is what scrolls when only the open section does. */
   body(content) {
@@ -1906,28 +1932,34 @@ var FeedsCard = class extends i4 {
     const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
     const open = this.text("common.open_link");
     const read2 = this.text("common.mark_read");
+    const marks = from && this.mode() === "manual";
     return b2`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
                 ${from ? b2`<div class="from" title=${feed.name}>${feed.name}</div>` : A}
                 <div class="ti">${item.title}</div>
             </div>
-            <div class="act">
-                ${item.link ? b2`<a
-                              class="ibtn"
-                              href=${item.link}
-                              target="_blank"
-                              rel="noreferrer"
-                              title=${open}
-                              aria-label=${open}
-                              @click=${() => this.markSeen(feed, [item.key])}
-                              @auxclick=${(event) => event.button === 1 && this.markSeen(feed, [item.key])}
-                              ><ha-icon icon="mdi:open-in-new"></ha-icon
-                          ></a>` : A}
-                ${from && this.mode() === "manual" ? b2`<button class="ibtn mark" title=${read2} aria-label=${read2} @click=${() => this.markSeen(feed, [item.key])}>
-                              <ha-icon icon="mdi:check"></ha-icon>
-                          </button>` : A}
-            </div>
+            ${item.link || marks ? b2`<div class="act">
+                          ${item.link ? b2`<a
+                                        class="ibtn"
+                                        href=${item.link}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title=${open}
+                                        aria-label=${open}
+                                        @click=${() => this.markSeen(feed, [item.key])}
+                                        @auxclick=${(event) => event.button === 1 && this.markSeen(feed, [item.key])}
+                                        ><ha-icon icon="mdi:open-in-new"></ha-icon
+                                    ></a>` : A}
+                          ${marks ? b2`<button
+                                        class="ibtn mark"
+                                        title=${read2}
+                                        aria-label=${read2}
+                                        @click=${() => this.markSeen(feed, [item.key])}
+                                    >
+                                        <ha-icon icon="mdi:check"></ha-icon>
+                                    </button>` : A}
+                      </div>` : A}
         </div>`;
   }
   /** The day large, the month under it, and the year only when it isn't this year's. */
@@ -1975,6 +2007,10 @@ var FeedsCard = class extends i4 {
    */
   watchSeen() {
     if (this.mode() !== "auto" || typeof IntersectionObserver === "undefined") {
+      this.seenObserver?.disconnect();
+      this.seenObserver = void 0;
+      this.seenTimers.forEach((timer) => window.clearTimeout(timer));
+      this.seenTimers.clear();
       return;
     }
     this.seenObserver ?? (this.seenObserver = new IntersectionObserver(
@@ -2184,6 +2220,13 @@ var FeedsCard = class extends i4 {
                 .more:focus-visible {
                     outline-offset: -2px;
                     border-radius: 4px;
+                }
+
+                /* With no title, what is new stands in its place beside the icon, at its own size. */
+                .look-title.status {
+                    font-size: 12px;
+                    line-height: 16px;
+                    color: var(--secondary-text-color);
                 }
 
                 /* The count of new items beside the title. */
@@ -2557,10 +2600,6 @@ var FeedsCard = class extends i4 {
                     margin-right: -1px;
                 }
 
-                .act:empty {
-                    display: none;
-                }
-
                 /* A round icon button: an item's link and its mark. */
                 .ibtn {
                     flex: none;
@@ -2611,7 +2650,8 @@ var FeedsCard = class extends i4 {
                         color: var(--primary-text-color);
                     }
 
-                    .tbtn:hover {
+                    .tbtn:hover,
+                    .more:hover {
                         text-decoration: underline;
                     }
                 }

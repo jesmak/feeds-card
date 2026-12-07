@@ -3,6 +3,7 @@
         "name": "Syötekortti",
         "description": "RSS- ja Atom-syötteet ryhmiteltynä omina listoinaan",
         "invalid_configuration": "Virheelliset asetukset. Anna vähintään yksi syötteen anturi kohdassa entities.",
+        "invalid_type": "Virheelliset asetukset. Asetuksen {option} arvo on väärää tyyppiä.",
         "duplicate_entity": "Syötteen anturi {entity} on kohdassa entities kahdesti. Poista niistä toinen.",
         "invalid_mark": "Virheellinen merkintätapa. Merkintätavan (mark) on oltava auto tai manual.",
         "invalid_items": "Virheellinen määrä. Määrän (items) on oltava positiivinen kokonaisluku.",

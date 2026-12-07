@@ -334,6 +334,28 @@ describe("the configuration", () => {
         expect(set({ group_look: "card" })).toThrow("group_look");
         expect(set({ scroll: "page" })).toThrow("scroll");
         expect(set({ list_rows: 1.5 })).toThrow("list_rows");
+        // A quoted "false" would hide the scrollbar, and a number as a text would be drawn as it is.
+        expect(set({ hide_scrollbar: "false" })).toThrow("hide_scrollbar has a value of the wrong kind");
+        expect(set({ title: 5 })).toThrow("title has");
+        expect(set({ attribute: 5 })).toThrow("attribute has");
+        expect(set({ entities: [{ entity: "sensor.a", name: 5 }] })).toThrow("name has");
+        expect(set({ hide_scrollbar: true, title: " " })).not.toThrow();
+    });
+
+    it("has no title when it is set to spaces, and says what is new in its place", async () => {
+        const stored = { [`${STORE_PREFIX}sensor.warnings`]: ["w1", "w2"], [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2"] };
+        const fresh = await card(fakeHass([WARNINGS, BULLETINS], stored).hass, { title: " " });
+        expect(root(fresh).querySelector(".look-title")?.textContent).toBe("1 new");
+        expect(root(fresh).querySelector(".pill")).toBeNull();
+
+        const all = { ...stored, [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2", "b3"] };
+        const quiet = await card(fakeHass([WARNINGS, BULLETINS], all).hass, { title: " " });
+        expect(root(quiet).querySelector(".look-title")?.textContent).toContain("Nothing new");
+        expect(root(quiet).querySelector(".look-sub")).toBeNull();
+
+        const titled = await card(fakeHass([WARNINGS, BULLETINS], stored).hass);
+        expect(root(titled).querySelector(".look-title")?.textContent).toBe("Feeds");
+        expect(root(titled).querySelector(".pill")?.textContent).toBe("1 new");
     });
 
     it("refuses the options of 1.x by name", () => {
@@ -424,6 +446,20 @@ describe("marking items seen on screen", () => {
         expect(openTitles(element)).toEqual(["Title b3"]);
         vi.advanceTimersByTime(SAVE_DELAY_MS);
         expect(data[`${STORE_PREFIX}sensor.bulletins`]).toEqual(["b3", "b2", "b1"]);
+    });
+
+    it("lets go of the items it watched when it is set to mark by hand", async () => {
+        const { hass, writes } = fakeHass([WARNINGS, BULLETINS], stored);
+        const element = await card(hass);
+        const observer = FakeObserver.last!;
+        observer.show(newItem(element), 0.7);
+        element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings", "sensor.bulletins"], mark: "manual" });
+        await settle(element);
+        expect(observer.observed.size).toBe(0);
+        vi.advanceTimersByTime(1500 + SAVE_DELAY_MS);
+        await settle(element);
+        expect(newItem(element).classList.contains("seen")).toBe(false);
+        expect(writes).toEqual([]);
     });
 
     it("doesn't mark an item that leaves the screen too soon, or one that barely shows", async () => {

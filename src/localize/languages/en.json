@@ -3,6 +3,7 @@
         "name": "Feeds card",
         "description": "RSS and Atom feeds grouped into lists of their own",
         "invalid_configuration": "Invalid configuration. Give at least one feed sensor in entities.",
+        "invalid_type": "Invalid configuration. {option} has a value of the wrong kind.",
         "duplicate_entity": "The feed sensor {entity} is in entities twice. Remove one of them.",
         "invalid_mark": "Invalid marking. mark must be auto or manual.",
         "invalid_items": "Invalid number of items. items must be a positive whole number.",

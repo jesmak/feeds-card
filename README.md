@@ -53,7 +53,7 @@ setup form.
 | ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
 | `type`           | string  | `custom:feeds-card`                                                                                                                                                                                                     | required          |
 | `entities`       | list    | The feed sensors, each a list of its own. An entity id, or an object with `entity`, `name` to replace the sensor's name and `color` for the feed, one of Home Assistant's colour names such as `red`, or any CSS colour | required          |
-| `title`          | string  | Shown at the top of the card, with the number of new items beside it                                                                                                                                                    | Feeds, translated |
+| `title`          | string  | Shown at the top of the card, with the number of new items beside it. Set to a space, the card has no title and the number of new items takes its place                                                                 | Feeds, translated |
 | `icon`           | string  | An icon before the title                                                                                                                                                                                                |                   |
 | `mark`           | string  | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                       | `auto`            |
 | `items`          | number  | How many items a feed's list shows. The rest open from a line under them                                                                                                                                                | `5`               |
@@ -65,7 +65,8 @@ setup form.
 | `rows`           | number  | Holds the card to this many rows of a sections view, where there is no layout tab ([Sizes](#sizes))                                                                                                                     |                   |
 | `height`         | number  | Holds the card to this many pixels, for a dashboard fitted by the pixel. `rows` wins over it                                                                                                                            |                   |
 
-Every option is in the visual editor, except `hide_scrollbar`, `rows` and `height`, which are set in YAML. In a
+Every option is in the visual editor, except `hide_scrollbar`, `rows` and `height`, which are set in YAML. The editor
+leaves `list_rows` out on a card held by `rows` or `height`, where it does nothing. In a
 sections view the layout tab sets the card's rows. `rows` and `height` are for where there is no layout tab, such as a masonry or panel view, or a stack or
 other card the card is inside, even in a sections view. A feed without a colour of its own gets one from the theme's
 palette, in the order the feeds are given.

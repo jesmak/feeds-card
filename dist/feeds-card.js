@@ -729,6 +729,32 @@ var FEED_COLORS = [
   "var(--indigo-color, #3f51b5)"
 ];
 
+// src/editor-parts.ts
+function helperOf(text2, name) {
+  const key = `editor.${name}_helper`;
+  const helper = text2(key);
+  return helper === key ? void 0 : helper;
+}
+function dropdown(name, values, text2) {
+  return {
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text2(`editor.${name}_${value}`) })) } }
+  };
+}
+function listRowsField(held) {
+  return held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, step: 1, mode: "box" } } }];
+}
+var editorHelperStyle = /* @__PURE__ */ (() => i`
+    .editor-helper {
+        margin: 8px 0 24px;
+        padding: 0 16px;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--secondary-text-color);
+    }
+`)();
+
 // src/feeds.ts
 function feedConfigs(entities) {
   const list = typeof entities === "string" ? [entities] : Array.isArray(entities) ? entities : [];
@@ -930,7 +956,7 @@ var en_default = {
   },
   editor: {
     title: "Title",
-    title_helper: "The card always has a title, with the number of new items beside it. Left empty, it is Feeds.",
+    title_helper: "Left empty, the title shown is Feeds. If a space is set as its content, the title is hidden. In place of a hidden title, what is new in the feeds is shown.",
     icon: "Icon",
     entities: "Feeds",
     entities_helper: "Sensors with a feed's entries in an attribute. For example the sensors of the Feedparser integration.",
@@ -954,7 +980,7 @@ var en_default = {
     scroll_section: "The open feed, under the headings",
     scroll_list: "The whole list",
     list_rows: "Greatest height of what scrolls, in rows",
-    list_rows_helper: "The rows are those of a sections view. Meant for a card whose height adjusts by itself. With this you can limit how tall the card gets."
+    list_rows_helper: "Rows mean the rows of a sections view. A list longer than this scrolls."
   }
 };
 
@@ -994,7 +1020,7 @@ var fi_default = {
   },
   editor: {
     title: "Otsikko",
-    title_helper: "Kortilla on aina otsikko, jonka vieress\xE4 n\xE4kyy uusien merkint\xF6jen m\xE4\xE4r\xE4. Tyhj\xE4ksi j\xE4tettyn\xE4 otsikko on Sy\xF6tteet.",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n Sy\xF6tteet. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan. Piilotetun otsikon paikalla n\xE4ytet\xE4\xE4n mit\xE4 uutta sy\xF6tteiss\xE4 on.",
     icon: "Kuvake",
     entities: "Sy\xF6tteet",
     entities_helper: "Anturit, joiden attribuutissa on sy\xF6tteen merkinn\xE4t. Esimerkiksi Feedparser-integraation anturit.",
@@ -1018,7 +1044,7 @@ var fi_default = {
     scroll_section: "Avoin sy\xF6te otsikoiden alla",
     scroll_list: "Koko lista",
     list_rows: "Vieriv\xE4n osan suurin korkeus rivein\xE4",
-    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivik\xE4sitett\xE4. Tarkoitettu k\xE4ytett\xE4v\xE4ksi, kun kortin korkeus s\xE4\xE4tyy automaattisesti. T\xE4ll\xE4 asetuksella voit rajoittaa kortin enimm\xE4iskorkeutta."
+    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4. T\xE4t\xE4 pidempi lista vierii."
   }
 };
 
@@ -1096,19 +1122,13 @@ function feedsSchema(hass, attribute, text2) {
   ];
 }
 function optionsSchema(text2, held) {
-  const select = (name, values) => ({
-    name,
-    required: true,
-    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text2(`editor.${name}_${value}`) })) } }
-  });
   return [
-    select("mark", ["auto", "manual"]),
+    dropdown("mark", ["auto", "manual"], text2),
     { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
     { name: "attribute", selector: { text: {} } },
-    select("group_look", GROUP_LOOKS),
-    select("scroll", SCROLL_MODES),
-    // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
-    ...held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]
+    dropdown("group_look", GROUP_LOOKS, text2),
+    dropdown("scroll", SCROLL_MODES, text2),
+    ...listRowsField(held)
   ];
 }
 function formData(config) {
@@ -1164,25 +1184,15 @@ var FeedsCardEditor = class extends i4 {
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>
-            <p class="helper">${this.text("editor.entities_helper")}</p>
+            <p class="editor-helper">${this.text("editor.entities_helper")}</p>
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config ?? {}, "grid") !== "")}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "")}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>
-        `;
-  }
-  static get styles() {
-    return i`
-            .helper {
-                margin: 8px 0 16px;
-                padding: 0 16px;
-                color: var(--secondary-text-color);
-                font-size: 12px;
-            }
         `;
   }
   valueChanged(event) {
@@ -1193,14 +1203,13 @@ var FeedsCardEditor = class extends i4 {
     return translate(this.language(), key);
   }
   helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
+    return helperOf((key) => this.text(key), name);
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
   }
 };
+FeedsCardEditor.styles = editorHelperStyle;
 __decorateClass([
   n4({ attribute: false })
 ], FeedsCardEditor.prototype, "hass", 2);

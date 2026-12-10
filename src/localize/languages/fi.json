@@ -33,7 +33,7 @@
     },
     "editor": {
         "title": "Otsikko",
-        "title_helper": "Kortilla on aina otsikko, jonka vieressä näkyy uusien merkintöjen määrä. Tyhjäksi jätettynä otsikko on Syötteet.",
+        "title_helper": "Tyhjäksi jätettynä otsikkona näytetään Syötteet. Jos sisällöksi asetetaan välilyönti, otsikko piilotetaan. Piilotetun otsikon paikalla näytetään mitä uutta syötteissä on.",
         "icon": "Kuvake",
         "entities": "Syötteet",
         "entities_helper": "Anturit, joiden attribuutissa on syötteen merkinnät. Esimerkiksi Feedparser-integraation anturit.",
@@ -57,6 +57,6 @@
         "scroll_section": "Avoin syöte otsikoiden alla",
         "scroll_list": "Koko lista",
         "list_rows": "Vierivän osan suurin korkeus riveinä",
-        "list_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivikäsitettä. Tarkoitettu käytettäväksi, kun kortin korkeus säätyy automaattisesti. Tällä asetuksella voit rajoittaa kortin enimmäiskorkeutta."
+        "list_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivejä. Tätä pidempi lista vierii."
     }
 }

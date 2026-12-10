@@ -33,7 +33,7 @@
     },
     "editor": {
         "title": "Title",
-        "title_helper": "The card always has a title, with the number of new items beside it. Left empty, it is Feeds.",
+        "title_helper": "Left empty, the title shown is Feeds. If a space is set as its content, the title is hidden. In place of a hidden title, what is new in the feeds is shown.",
         "icon": "Icon",
         "entities": "Feeds",
         "entities_helper": "Sensors with a feed's entries in an attribute. For example the sensors of the Feedparser integration.",
@@ -57,6 +57,6 @@
         "scroll_section": "The open feed, under the headings",
         "scroll_list": "The whole list",
         "list_rows": "Greatest height of what scrolls, in rows",
-        "list_rows_helper": "The rows are those of a sections view. Meant for a card whose height adjusts by itself. With this you can limit how tall the card gets."
+        "list_rows_helper": "Rows mean the rows of a sections view. A list longer than this scrolls."
     }
 }

@@ -3,11 +3,12 @@
  * are marked seen, how many items a feed's list shows, the attribute holding the entries, how the sections look, and
  * what scrolls, how tall and with what bar. The rows or pixels a card is held to are set in YAML only.
  */
-import { LitElement, css, html, nothing } from "lit";
-import type { CSSResultGroup, TemplateResult } from "lit";
+import { LitElement, html, nothing } from "lit";
+import type { TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 import { DEFAULT_ITEMS } from "./const";
+import { dropdown, editorHelperStyle, helperOf, listRowsField } from "./editor-parts";
 import { feedConfigs, feedSensors } from "./feeds";
 import type { HomeAssistant } from "./hass";
 import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
@@ -56,21 +57,14 @@ function feedsSchema(hass: HomeAssistant, attribute: string, text: (key: string)
     ];
 }
 
-/** A dropdown that can't be empty is required, which takes its clear button off. */
 function optionsSchema(text: (key: string) => string, held: boolean) {
-    const select = (name: string, values: string[]) => ({
-        name,
-        required: true,
-        selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`editor.${name}_${value}`) })) } },
-    });
     return [
-        select("mark", ["auto", "manual"]),
+        dropdown("mark", ["auto", "manual"], text),
         { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
         { name: "attribute", selector: { text: {} } },
-        select("group_look", GROUP_LOOKS),
-        select("scroll", SCROLL_MODES),
-        // Held to a height, by the layout tab's rows or its own, the card gives its list the room there is.
-        ...(held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, mode: "box" } } }]),
+        dropdown("group_look", GROUP_LOOKS, text),
+        dropdown("scroll", SCROLL_MODES, text),
+        ...listRowsField(held),
     ];
 }
 
@@ -134,11 +128,11 @@ export class FeedsCardEditor extends LitElement {
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
             ></ha-form>
-            <p class="helper">${this.text("editor.entities_helper")}</p>
+            <p class="editor-helper">${this.text("editor.entities_helper")}</p>
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config ?? {}, "grid") !== "")}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "")}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
@@ -146,16 +140,7 @@ export class FeedsCardEditor extends LitElement {
         `;
     }
 
-    static get styles(): CSSResultGroup {
-        return css`
-            .helper {
-                margin: 8px 0 16px;
-                padding: 0 16px;
-                color: var(--secondary-text-color);
-                font-size: 12px;
-            }
-        `;
-    }
+    static styles = editorHelperStyle;
 
     private valueChanged(event: CustomEvent<{ value: FeedsCardConfig }>): void {
         const config = configFromForm({ ...this.config, ...event.detail.value });
@@ -167,9 +152,7 @@ export class FeedsCardEditor extends LitElement {
     }
 
     private helper(name: string): string | undefined {
-        const key = `editor.${name}_helper`;
-        const helper = translate(this.language(), key);
-        return helper === key ? undefined : helper;
+        return helperOf((key) => this.text(key), name);
     }
 
     private language(): string {

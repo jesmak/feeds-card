@@ -118,6 +118,8 @@ export class FeedsCard extends LitElement {
     private seenObserver?: IntersectionObserver;
     private readonly seenTimers = new Map<Element, number>();
     private resizes?: ResizeObserver;
+    /** Whether the card's size is followed, until it leaves the page. */
+    private observing = false;
     private frame?: number;
     private slideTimer?: number;
 
@@ -239,11 +241,13 @@ export class FeedsCard extends LitElement {
         window.clearTimeout(this.slideTimer);
         this.sliding = false;
         this.resizes?.disconnect();
+        this.observing = false;
         cancelAnimationFrame(this.frame ?? 0);
     }
 
     protected shouldUpdate(changed: PropertyValues): boolean {
-        if (!this.config || !changed.has("hass") || changed.size > 1) {
+        // A card moved to another place starts following its size again at its next render.
+        if (!this.config || !this.observing || !changed.has("hass") || changed.size > 1) {
             return true;
         }
         const previous = changed.get("hass") as HomeAssistant | undefined;
@@ -343,6 +347,7 @@ export class FeedsCard extends LitElement {
         const card = this.renderRoot.querySelector("ha-card");
         if (card) {
             this.resizes?.observe(card);
+            this.observing = true;
         }
         this.watchSeen();
         this.measureSoon();

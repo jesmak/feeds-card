@@ -1591,6 +1591,8 @@ var FeedsCard = class extends i4 {
     this.loaded = /* @__PURE__ */ new Map();
     this.store = new SeenStore(() => this.requestUpdate());
     this.seenTimers = /* @__PURE__ */ new Map();
+    /** Whether the card's size is followed, until it leaves the page. */
+    this.observing = false;
     /** Marks every unseen item seen and empties the list, in the automatic mode too, where a seen item otherwise stays in it. */
     this.markAll = () => {
       for (const feed of this.feeds) {
@@ -1714,10 +1716,11 @@ var FeedsCard = class extends i4 {
     window.clearTimeout(this.slideTimer);
     this.sliding = false;
     this.resizes?.disconnect();
+    this.observing = false;
     cancelAnimationFrame(this.frame ?? 0);
   }
   shouldUpdate(changed) {
-    if (!this.config || !changed.has("hass") || changed.size > 1) {
+    if (!this.config || !this.observing || !changed.has("hass") || changed.size > 1) {
       return true;
     }
     const previous = changed.get("hass");
@@ -1803,6 +1806,7 @@ var FeedsCard = class extends i4 {
     const card = this.renderRoot.querySelector("ha-card");
     if (card) {
       this.resizes?.observe(card);
+      this.observing = true;
     }
     this.watchSeen();
     this.measureSoon();

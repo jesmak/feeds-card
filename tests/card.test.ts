@@ -120,6 +120,30 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe("the card's size", () => {
+    it("follows its size again after a move that also hands it a new hass", async () => {
+        const observed: Element[] = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                observe = (element: Element) => observed.push(element);
+                unobserve = () => undefined;
+                disconnect = () => observed.splice(0);
+            },
+        );
+        const element = await card(fakeHass([WARNINGS, BULLETINS]).hass);
+        const shown = element.shadowRoot!.querySelector("ha-card");
+        expect(observed).toContain(shown);
+        element.remove();
+        expect(observed).toHaveLength(0);
+        document.body.append(element);
+        element.hass = { ...element.hass! };
+        await element.updateComplete;
+        expect(observed).toContain(shown);
+        vi.unstubAllGlobals();
+    });
+});
+
 describe("a user's first load", () => {
     it("takes every item as seen, so nothing is new and every feed is folded", async () => {
         vi.useFakeTimers();

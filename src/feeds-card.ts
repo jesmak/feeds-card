@@ -29,9 +29,10 @@ import {
     validHeight,
     validListRows,
     validRows,
+    wholeRows,
 } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { lookHeader, lookScroll, markBar, revealIn } from "./look";
+import { idsInfo, lookHeader, lookMessage, lookScroll, markBar, nothingToShow, problem, revealIn } from "./look";
 import { SeenStore } from "./seen";
 import { GROUP_LOOKS, SCROLL_MODES } from "./types";
 import type { Feed, FeedsCardConfig, Item, ScrollMode } from "./types";
@@ -110,6 +111,8 @@ export class FeedsCard extends LitElement {
     @state() private cramped = false;
 
     private feeds: Feed[] = [];
+    /** The dates' formatters, kept as making one is slow and every item has a date of several parts. */
+    private readonly formatters = new Map<string, Intl.DateTimeFormat>();
     private unseen: Unseen[] = [];
     private hadUnseen = false;
     /** Per feed, the keys of the items that were unseen when the card was loaded, or came in after it. */
@@ -129,7 +132,7 @@ export class FeedsCard extends LitElement {
         new ScrollFade(
             this,
             () => this.renderRoot.querySelectorAll<HTMLElement>(".list.look-scroll, .sect.open > .fold .body.look-scroll"),
-            () => (this.config?.hide_scrollbar ? "fade" : "both"),
+            () => this.config?.hide_scrollbar === true,
         );
     }
 
@@ -209,7 +212,13 @@ export class FeedsCard extends LitElement {
      */
     public getGridOptions(): Record<string, unknown> {
         const rows = gridRows(this.config ?? {});
-        return { columns: 12, min_columns: 9, min_rows: minRows(this.config ?? { entities: [] }), ...(rows === undefined ? {} : { rows }) };
+        return {
+            columns: 12,
+            min_columns: 9,
+            max_columns: 12,
+            min_rows: minRows(this.config ?? { entities: [] }),
+            ...(rows === undefined ? {} : { rows }),
+        };
     }
 
     private mode(): "auto" | "manual" {
@@ -367,15 +376,21 @@ export class FeedsCard extends LitElement {
         if (!this.hass || !this.config) {
             return nothing;
         }
+        const trouble = this.trouble();
         const open = this.openSection();
         // Set empty or to spaces, the way to have none in the editor, the card has no title, and what is new takes its
         // place beside the icon.
         const untitled = typeof this.config.title === "string" && this.config.title.trim() === "";
         const title = this.config.title ?? this.text("common.title");
+        if (trouble) {
+            return html`<ha-card style=${this.cardStyle()} class=${this.cardClass()}>
+                ${untitled ? this.statusHeader(undefined) : this.header(title, undefined, undefined)}${trouble}
+            </ha-card>`;
+        }
         // Those seen since the card was loaded stay in the list, and are no longer counted as new.
         const fresh = this.unseen.filter((u) => !u.seen).length;
         const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
-        const quiet = this.unseen.length === 0 && this.feeds.length > 0 ? this.nothingNew() : undefined;
+        const quiet = this.unseen.length === 0 ? this.nothingNew() : undefined;
         const list = ["list", this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
         if (this.scrollMode() === "list") {
             list.push("look-scroll");
@@ -383,16 +398,49 @@ export class FeedsCard extends LitElement {
         return html`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
                 ${untitled ? this.statusHeader(fresh > 0 ? count : quiet) : this.header(title, fresh > 0 ? count : undefined, quiet)}
-                ${
-                    this.feeds.length === 0
-                        ? html`<div class="empty none">${this.text("common.no_feeds")}</div>`
-                        : html`<div class=${list.join(" ")}>
-                              ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : nothing}
-                              ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
-                          </div>`
-                }
+                <div class=${list.join(" ")}>
+                    ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : nothing}
+                    ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
+                </div>
             </ha-card>
         `;
+    }
+
+    /** What keeps the whole card from showing anything: no feeds yet, or an only feed that can't be read. */
+    private trouble(): TemplateResult | undefined {
+        if (this.feeds.length === 0) {
+            return problem("setup", this.text("common.no_feeds"));
+        }
+        const [only] = this.feeds;
+        if (this.feeds.length > 1 || only.items) {
+            return undefined;
+        }
+        const { kind, text, ids } = this.unreadable(only);
+        return problem(kind, text, { ids });
+    }
+
+    /** Why a feed can't be read, with the sensor that is about: there is none, it has no entries, or no data right now. */
+    private unreadable({ entity }: Feed): { kind: "missing" | "unavailable"; text: string; ids: string[] } {
+        const state = this.hass?.states[entity];
+        if (state && ["unavailable", "unknown"].includes(state.state)) {
+            return { kind: "unavailable", text: this.text("common.feed_unavailable"), ids: [] };
+        }
+        return { kind: "missing", text: this.text(state ? "common.wrong_sensor" : "common.sensor_missing"), ids: [entity] };
+    }
+
+    /** In place of a feed's items: why the feed can't be read, that all of them are in the new list, or that it has none. */
+    private emptyNote(feed: Feed, allUnseen: boolean): TemplateResult {
+        if (feed.items) {
+            return nothingToShow("mdi:rss", this.text(allUnseen ? "common.all_unseen" : "common.no_items"));
+        }
+        const { kind, text, ids } = this.unreadable(feed);
+        return html`<div class="look-message">
+            <ha-icon icon=${kind === "missing" ? "mdi:help-circle-outline" : "mdi:cloud-off-outline"}></ha-icon>
+            <div class="look-message-text">
+                <span class="look-message-words">${text}</span>
+                ${ids.length > 0 ? idsInfo(ids) : nothing}
+            </div>
+        </div>`;
     }
 
     private disc(): TemplateResult | typeof nothing {
@@ -474,7 +522,7 @@ export class FeedsCard extends LitElement {
         const limit = this.config?.items ?? DEFAULT_ITEMS;
         const all = this.showAll.has(feed.entity);
         const count = !feed.items
-            ? this.text("common.unavailable")
+            ? this.text(this.hass?.states[feed.entity] ? "common.unavailable" : "common.not_found")
             : fresh > 0
               ? this.text("common.count_unseen", { n: items.length, unseen: fresh })
               : String(items.length);
@@ -484,7 +532,6 @@ export class FeedsCard extends LitElement {
                 (item) => item.key,
                 (item, index) => this.itemRow(feed, item, { from: false, seen: true, ruled: !first || index > 0 }),
             );
-        const empty = !feed.items ? "common.no_entries" : unseenKeys.size > 0 ? "common.all_unseen" : "common.no_items";
         return html`<div class="sect ${isOpen ? "open" : ""}" style="--fc: ${feed.color}">
             <button class="gh" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}>
                 <span class="dot"></span>
@@ -496,7 +543,7 @@ export class FeedsCard extends LitElement {
                 isOpen,
                 this.body(
                     items.length === 0
-                        ? html`<div class="empty">${this.text(empty)}</div>`
+                        ? this.emptyNote(feed, unseenKeys.size > 0)
                         : html`${rows(items.slice(0, limit), true)}
                           ${
                               items.length > limit
@@ -568,26 +615,33 @@ export class FeedsCard extends LitElement {
         if (time === undefined) {
             return html`<div class="badge"><div class="day">–</div></div>`;
         }
-        const part = (options: Intl.DateTimeFormatOptions, date = new Date(time)) =>
-            new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.timeZone() }).format(date);
+        const part = (options: Intl.DateTimeFormatOptions, date = time) => this.format(options, date);
         const year = part({ year: "numeric" });
         return html`<div class="badge" title=${this.longDate(time)}>
             <div class="day">${part({ day: "numeric" })}</div>
             <div class="month">${part({ month: "short" })}</div>
-            ${year === part({ year: "numeric" }, new Date()) ? nothing : html`<div class="year">${year}</div>`}
+            ${year === part({ year: "numeric" }, Date.now()) ? nothing : html`<div class="year">${year}</div>`}
         </div>`;
     }
 
     private shortDate(time: number): string {
-        return new Intl.DateTimeFormat(this.language(), { day: "numeric", month: "numeric", timeZone: this.timeZone() }).format(
-            new Date(time),
-        );
+        return this.format({ day: "numeric", month: "numeric" }, time);
     }
 
     private longDate(time: number): string {
-        return new Intl.DateTimeFormat(this.language(), { dateStyle: "medium", timeStyle: "short", timeZone: this.timeZone() }).format(
-            new Date(time),
-        );
+        return this.format({ dateStyle: "medium", timeStyle: "short" }, time);
+    }
+
+    private format(options: Intl.DateTimeFormatOptions, time: number): string {
+        const language = this.language();
+        const timeZone = this.timeZone();
+        const key = JSON.stringify([language, timeZone, options]);
+        let formatter = this.formatters.get(key);
+        if (!formatter) {
+            formatter = new Intl.DateTimeFormat(language, { ...options, timeZone });
+            this.formatters.set(key, formatter);
+        }
+        return formatter.format(time);
     }
 
     private timeZone(): string | undefined {
@@ -771,14 +825,15 @@ export class FeedsCard extends LitElement {
             [list, ...bodies].forEach((part) => part?.style.removeProperty("max-height"));
             return;
         }
+        if (!list) {
+            // A problem fills the card, so the card is measured without the height it was given the last time.
+            card.style.minHeight = "";
+            card.style.minHeight = `${wholeRows(card.getBoundingClientRect().height - 0.01)}px`;
+            return;
+        }
         const box = card.getBoundingClientRect();
         const style = getComputedStyle(card);
         const foot = px(style.paddingBottom) + px(style.borderBottomWidth);
-        if (!list) {
-            const end = card.lastElementChild?.getBoundingClientRect().bottom ?? box.top;
-            card.style.minHeight = `${filledHeights(end - box.top + foot, 0, 0).card}px`;
-            return;
-        }
         const listBox = list.getBoundingClientRect();
         // The part that scrolls, the height of its content once the folds have slid, and all of the card but that.
         let scroller: HTMLElement | null = list;
@@ -831,6 +886,7 @@ export class FeedsCard extends LitElement {
     static get styles(): CSSResultGroup {
         return [
             lookHeader,
+            lookMessage,
             lookScroll,
             css`
                 /* A column held to its rows: the header stays put, and the open section or the list scrolls. */
@@ -918,6 +974,15 @@ export class FeedsCard extends LitElement {
 
                 .follows > .list {
                     flex: 0 1 auto;
+                }
+
+                /* The scrollbar starts and ends where the content does: at a panel's edge, a plain heading's text or a date. */
+                .plain.look-scroll::-webkit-scrollbar-track {
+                    margin-block: 10px;
+                }
+
+                .body.look-scroll::-webkit-scrollbar-track {
+                    margin-block: 7px;
                 }
 
                 /* Following its content, the part that scrolls grows to the height the config gives it. */
@@ -1074,9 +1139,8 @@ export class FeedsCard extends LitElement {
 
                 /* Where the whole list scrolls, the list's own padding is all the room there is at its end. */
                 .by-list .fold-in {
-                    --fc-end: max(0px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
-                    margin-inline-end: calc(-1 * var(--fc-end));
-                    padding-inline-end: var(--fc-end);
+                    margin-inline-end: calc(-1 * var(--look-before-bar));
+                    padding-inline-end: var(--look-before-bar);
                 }
 
                 /* The rest of a feed's items are inside what scrolls, and reach only as far as their buttons do. */
@@ -1283,14 +1347,9 @@ export class FeedsCard extends LitElement {
                     color: var(--secondary-text-color);
                 }
 
-                .empty {
-                    padding: 2px 0 8px;
-                    font-size: 13px;
-                    color: var(--secondary-text-color);
-                }
-
-                .empty.none {
-                    padding: 12px 0 0;
+                /* Under a feed's heading it has about the room an item has. */
+                .body > .look-message {
+                    padding: 3px 0 6px;
                 }
 
                 @media (hover: hover) {

@@ -152,7 +152,7 @@ export class FeedsCardEditor extends LitElement {
     }
 
     private helper(name: string): string | undefined {
-        return helperOf((key) => this.text(key), name);
+        return helperOf((key) => this.text(key), name, this.text("common.title"));
     }
 
     private language(): string {

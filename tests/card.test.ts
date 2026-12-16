@@ -342,9 +342,10 @@ describe("the configuration", () => {
         const stub = (customElements.get("feeds-card") as unknown as typeof FeedsCard).getStubConfig(hass);
         expect(stub).toEqual({ entities: [] });
         const element = await card(hass, stub as Partial<FeedsCardConfig>);
-        expect(element.shadowRoot!.querySelector(".empty.none")?.textContent?.trim()).toBe(
-            "No feeds yet. Add a feed sensor in the card's settings.",
+        expect(element.shadowRoot!.querySelector("ha-card > .look-message .look-message-words")?.textContent).toBe(
+            "Add the feeds in the card's settings",
         );
+        expect(element.getGridOptions()).toEqual({ columns: 12, min_columns: 9, max_columns: 12, min_rows: 3 });
     });
 
     it("refuses what it can't use, and names the option", () => {
@@ -404,10 +405,29 @@ describe("the configuration", () => {
         expect(root(element).querySelector(".look-title")?.textContent).toBe("Security");
     });
 
-    it("says a feed's sensor is unavailable when it has no entries", async () => {
+    const MESSAGE = ".look-message-words, .look-ids > div";
+    const messages = (element: FeedsCard) => [...root(element).querySelectorAll(MESSAGE)].map((part) => part.textContent);
+
+    it("says under a feed's heading why it can't be read, beside the others", async () => {
         const { hass } = fakeHass([WARNINGS]);
         const element = await card(hass);
-        expect(lines(element)).toContain("sensor.bulletins Unavailable");
+        expect(lines(element)).toContain("sensor.bulletins Not found");
+        expect(messages(element)).toContain("Sensor not found");
+        expect(messages(element)).toContain("sensor.bulletins");
+        const away = { ...BULLETINS, state: "unavailable", attributes: {} };
+        const later = await card(fakeHass([WARNINGS, away]).hass);
+        expect(lines(later)).toContain("sensor.bulletins Unavailable");
+        expect(messages(later)).toContain("The feed is not available right now");
+    });
+
+    it("says it in place of everything else when the card has no other feed, under its icon and title alone", async () => {
+        const only = { entities: ["sensor.bulletins"], title: "News", icon: "mdi:rss" };
+        const missing = await card(fakeHass([]).hass, only);
+        expect(root(missing).querySelector(".list, .look-sub, .pill")).toBeNull();
+        expect(root(missing).querySelector(".look-title")?.textContent).toBe("News");
+        expect(messages(missing)).toEqual(["Sensor not found", "sensor.bulletins"]);
+        const other = await card(fakeHass([{ ...BULLETINS, attributes: {} }]).hass, only);
+        expect(messages(other)).toEqual(["The selected sensor is not a feed sensor", "sensor.bulletins"]);
     });
 });
 

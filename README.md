@@ -86,6 +86,9 @@ aren't repeated in their feed's.
 When nothing is new, there is no list of new items, and a line under the title gives the date of the latest item of
 all.
 
+A feed that can't be read says so on its heading, and opened, why. The sensor may be missing, hold no feed or be
+unavailable right now.
+
 ### Marking items seen
 
 With `mark: auto`, an item is seen once most of it has been on screen for a second and a half, while the page is in
@@ -108,8 +111,8 @@ the same feed agree.
 
 ### Sizes
 
-In a sections view the card takes 12 columns by default and at least 9. Below 400 pixels the card's padding is
-smaller.
+In a sections view the card takes 12 columns by default, which is also its greatest width, and at least 9. Below 400
+pixels the card's padding is smaller.
 
 The card's height follows its content, as long as nothing holds it. With nothing open it is its title and the feeds'
 headings. The open feed grows to `list_rows` rows of a sections view, four by default, and scrolls from there on,

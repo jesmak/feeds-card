@@ -57,6 +57,7 @@ setup form.
 | `icon`           | string  | An icon before the title                                                                                                                                                                                                |                                           |
 | `mark`           | string  | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                       | `auto`                                    |
 | `items`          | number  | How many items a feed's list shows. The rest open from a line under them                                                                                                                                                | `5`                                       |
+| `titles`         | string  | How an item's title is shown. `clamp` cuts it to two lines and a tap opens it, `full` shows it whole                                                                                                                    | `clamp`                                   |
 | `attribute`      | string  | The sensor attribute that holds the entries                                                                                                                                                                             | `entries`                                 |
 | `group_look`     | string  | How the feeds are drawn. `panel` sets each on a panel of its own, `plain` shows only their headings, with a line between them                                                                                           | `panel`                                   |
 | `scroll`         | string  | What scrolls when the card has less room than its content. `section` scrolls the open feed under the headings, which stay in view, `list` scrolls the whole list                                                        | `section`                                 |
@@ -79,6 +80,9 @@ time, and opening another folds it. While there are new items, their list is ope
 title. Each item has its date in a frame, the day with the month under it and the year only when it isn't this year's,
 a line in its feed's colour, its title, and a button that opens its link. A new item's date has a coloured frame, and
 the item also names its feed, as the list mixes them.
+
+A title longer than two lines is cut there with an ellipsis. A tap on it, or on the chevron at the item's end, shows
+the whole title, and another cuts it again. With `titles: full` every title is shown whole.
 
 A feed's list shows its items newest first, up to `items`, and a line under them opens the rest. Items in the new list
 aren't repeated in their feed's.
@@ -136,7 +140,8 @@ instead, from the height of its fewest rows up. A card held lower than its fewes
 hold it, scrolls its whole list, as the open feed would have no room under the headings.
 
 The title and the headings keep to one line each, cut short with an ellipsis when they are longer, with the whole text
-as a tooltip. The items' titles wrap, so a long one makes its list scroll further.
+as a tooltip. An item's title takes at most two lines until it is opened. With `titles: full` a long one makes its list
+taller.
 
 ## Upgrading from 1.x
 
@@ -154,7 +159,8 @@ removed.
   what scrolls now always fades its edge and shows its scrollbar.
 
 Each feed is now drawn on a panel. `group_look: plain` brings back the bare headings. An item's title is no longer a
-link, and a button at the item's end opens it. Mark all read is there in the automatic mode too. A card with only one
+link, and a button at the item's end opens it. A title longer than two lines is cut, and `titles: full` shows them
+whole as before. Mark all read is there in the automatic mode too. A card with only one
 feed no longer folds, and without a `title` it shows the feed's name.
 
 ## Examples

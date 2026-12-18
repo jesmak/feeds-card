@@ -20,6 +20,10 @@ export const GROUP_LOOKS: GroupLook[] = ["panel", "plain"];
 export type ScrollMode = "section" | "list";
 export const SCROLL_MODES: ScrollMode[] = ["section", "list"];
 
+/** How an item's title is shown: whole, or cut to two lines until a tap opens it. */
+export type TitleMode = "full" | "clamp";
+export const TITLE_MODES: TitleMode[] = ["full", "clamp"];
+
 export interface FeedsCardConfig extends LovelaceCardConfig, SizeConfig {
     /** Feed sensors, each a list of its own: an entity id, or one with its name and colour. */
     entities: Array<string | FeedConfig>;
@@ -30,6 +34,7 @@ export interface FeedsCardConfig extends LovelaceCardConfig, SizeConfig {
     mark?: MarkMode;
     /** How many items a feed's list shows before the rest go behind a button. */
     items?: number;
+    titles?: TitleMode;
     /** The sensor's attribute that holds the entries. */
     attribute?: string;
     group_look?: GroupLook;

@@ -358,6 +358,7 @@ describe("the configuration", () => {
         expect(set({ mark: "never" })).toThrow("mark must be");
         expect(set({ items: 0 })).toThrow("items must be");
         expect(set({ group_look: "card" })).toThrow("group_look");
+        expect(set({ titles: "fold" })).toThrow("titles");
         expect(set({ scroll: "page" })).toThrow("scroll");
         expect(set({ list_rows: 1.5 })).toThrow("list_rows");
         // A quoted "false" would hide the scrollbar, and a number as a text would be drawn as it is.
@@ -717,5 +718,69 @@ describe("an only feed", () => {
         const element = await card(fakeHass([BULLETINS], { [key]: ["b1", "b3"] }).hass, { ...only, items: 1 });
         expect(openTitles(element)).toEqual(["Title b3", "Title b2"]);
         expect(root(element).querySelector(".more")?.textContent?.trim()).toBe("+ 1 more");
+    });
+});
+
+describe("a title longer than two lines", () => {
+    /** The page has no layout here, so a title's height is told by its length. */
+    beforeEach(() => {
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+            return this.textContent?.includes("long") ? 80 : 40;
+        });
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const NEWS = feed("sensor.warnings", "Warnings", [
+        ["long", "2026-10-02T09:00:00Z"],
+        ["short", "2026-10-01T09:00:00Z"],
+    ]);
+
+    async function titles(config: Partial<FeedsCardConfig> = {}) {
+        const element = await card(fakeHass([NEWS]).hass, { entities: ["sensor.warnings"], ...config });
+        const measured = async () => {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            await settle(element);
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            await settle(element);
+        };
+        await measured();
+        return {
+            shown: () => [...root(element).querySelectorAll<HTMLElement>(".ti")],
+            chevrons: () => [...root(element).querySelectorAll<HTMLElement>("button.title-chev")],
+            measured,
+        };
+    }
+
+    it("opens on a tap and shuts from its chevron, which stays the same button, and a short one does neither", async () => {
+        const { shown, chevrons, measured } = await titles();
+        const [long, short] = shown();
+        expect(long.classList.contains("clamp")).toBe(true);
+        expect(long.title).toContain("Title long");
+        expect(chevrons()).toHaveLength(1);
+        const [chevron] = chevrons();
+        expect(chevron.getAttribute("aria-expanded")).toBe("false");
+
+        long.click();
+        short.click();
+        await measured();
+        expect(shown().map((title) => title.classList.contains("clamp"))).toEqual([false, true]);
+        expect(chevrons()).toEqual([chevron]);
+        expect(chevron.getAttribute("aria-expanded")).toBe("true");
+        expect(long.hasAttribute("title")).toBe(false);
+
+        chevron.click();
+        await measured();
+        expect(long.classList.contains("clamp")).toBe(true);
+        expect(chevrons()).toEqual([chevron]);
+    });
+
+    it("is whole and opens nothing with titles: full", async () => {
+        const { shown, chevrons } = await titles({ titles: "full" });
+        expect(shown().some((title) => title.classList.contains("clamp"))).toBe(false);
+        expect(chevrons()).toHaveLength(0);
     });
 });

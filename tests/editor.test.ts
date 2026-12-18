@@ -25,6 +25,7 @@ describe("the editor's configuration", () => {
                 entities: [{ entity: "sensor.news" }],
                 mark: "auto",
                 items: 5,
+                titles: "clamp",
                 attribute: "",
                 group_look: "plain",
                 scroll: "section",

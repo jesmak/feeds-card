@@ -934,6 +934,7 @@ var en_default = {
     duplicate_entity: "The feed sensor {entity} is in entities twice. Remove one of them.",
     invalid_mark: "Invalid marking. mark must be auto or manual.",
     invalid_items: "Invalid number of items. items must be a positive whole number.",
+    invalid_titles: "Invalid titles. It must be full or clamp.",
     invalid_group_look: "Invalid group_look. It must be panel or plain.",
     invalid_scroll: "Invalid scroll. It must be section or list.",
     removed_options: "These options are no longer in use, {options}. Remove them. The README's section on upgrading tells more.",
@@ -977,6 +978,10 @@ var en_default = {
     mark_manual: "By hand, with a button",
     items: "Items per feed",
     items_helper: "The rest open from a line under them",
+    titles: "Titles of the items",
+    titles_helper: "A tap on a cut title opens it",
+    titles_full: "Shown whole",
+    titles_clamp: "Cut to two lines",
     attribute: "Attribute",
     attribute_helper: "The sensor attribute that holds the entries",
     group_look: "Look of the feeds",
@@ -1001,6 +1006,7 @@ var fi_default = {
     duplicate_entity: "Sy\xF6tteen anturi {entity} on kohdassa entities kahdesti. Poista niist\xE4 toinen.",
     invalid_mark: "Virheellinen merkint\xE4tapa. Merkint\xE4tavan (mark) on oltava auto tai manual.",
     invalid_items: "Virheellinen m\xE4\xE4r\xE4. M\xE4\xE4r\xE4n (items) on oltava positiivinen kokonaisluku.",
+    invalid_titles: "Virheellinen titles. Sen on oltava full tai clamp.",
     invalid_group_look: "Virheellinen group_look. Sen on oltava panel tai plain.",
     invalid_scroll: "Virheellinen scroll. Sen on oltava section tai list.",
     removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
@@ -1044,6 +1050,10 @@ var fi_default = {
     mark_manual: "K\xE4sin, napista",
     items: "Merkint\xF6j\xE4 sy\xF6tett\xE4 kohden",
     items_helper: "Loput aukeavat niiden alla olevalta rivilt\xE4",
+    titles: "Merkint\xF6jen otsikot",
+    titles_helper: "Katkaistun otsikon saa auki napauttamalla",
+    titles_full: "N\xE4ytet\xE4\xE4n kokonaan",
+    titles_clamp: "Katkaistaan kahteen riviin",
     attribute: "Attribuutti",
     attribute_helper: "Anturin attribuutti, jossa merkinn\xE4t ovat",
     group_look: "Sy\xF6tteiden ulkoasu",
@@ -1095,11 +1105,13 @@ function browserLanguage() {
 // src/types.ts
 var GROUP_LOOKS = ["panel", "plain"];
 var SCROLL_MODES = ["section", "list"];
+var TITLE_MODES = ["full", "clamp"];
 
 // src/editor.ts
 var DEFAULTS = {
   mark: "auto",
   items: DEFAULT_ITEMS,
+  titles: "clamp",
   attribute: "entries",
   group_look: "panel",
   scroll: "section",
@@ -1135,6 +1147,7 @@ function optionsSchema(text2, held, single) {
   return [
     dropdown("mark", ["auto", "manual"], text2),
     { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
+    dropdown("titles", TITLE_MODES, text2),
     { name: "attribute", selector: { text: {} } },
     ...single ? [] : [dropdown("group_look", GROUP_LOOKS, text2), dropdown("scroll", SCROLL_MODES, text2)],
     ...listRowsField(held)
@@ -1797,6 +1810,8 @@ var FeedsCard = class extends i4 {
   constructor() {
     super();
     this.showAll = /* @__PURE__ */ new Set();
+    this.openedTitles = /* @__PURE__ */ new Set();
+    this.cutTitles = /* @__PURE__ */ new Set();
     this.sliding = false;
     this.narrow = false;
     this.cramped = false;
@@ -1879,6 +1894,9 @@ var FeedsCard = class extends i4 {
     }
     if (config.items != null && !(Number.isInteger(config.items) && config.items > 0)) {
       throw error("common.invalid_items");
+    }
+    if (config.titles != null && !TITLE_MODES.includes(config.titles)) {
+      throw error("common.invalid_titles");
     }
     if (config.group_look != null && !GROUP_LOOKS.includes(config.group_look)) {
       throw error("common.invalid_group_look");
@@ -2232,15 +2250,16 @@ var FeedsCard = class extends i4 {
   }
   /** An item. `from` names its feed, for the list that mixes them. */
   itemRow(feed, item, { from, isNew, seen, ruled }) {
-    const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+    const key = `${feed.entity} ${item.key}`;
+    const opened = this.openedTitles.has(key);
+    const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled", opened && "opened"].filter(Boolean).join(" ");
     const open = this.text("common.open_link");
     const read2 = this.text("common.mark_read");
     const marks = isNew && this.mode() === "manual";
     return b2`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
-                ${from ? b2`<div class="from" title=${feed.name}>${feed.name}</div>` : A}
-                <div class="ti">${item.title}</div>
+                ${from ? b2`<div class="from" title=${feed.name}>${feed.name}</div>` : A} ${this.itemTitle(item, key)}
             </div>
             ${item.link || marks ? b2`<div class="act">
                           ${item.link ? b2`<a
@@ -2263,7 +2282,61 @@ var FeedsCard = class extends i4 {
                                         <ha-icon icon="mdi:check"></ha-icon>
                                     </button>` : A}
                       </div>` : A}
+            ${this.titleChevron(item, key)}
         </div>`;
+  }
+  /** An item's title. A tap opens one that its two lines cut, and shuts it again, as its chevron does. */
+  itemTitle(item, key) {
+    if (this.config?.titles === "full") {
+      return b2`<div class="ti">${item.title}</div>`;
+    }
+    const can = this.cutTitles.has(key);
+    const open = this.openedTitles.has(key);
+    const toggle = can ? () => getSelection()?.toString() || this.toggleTitle(key) : void 0;
+    return b2`<div
+            class="ti ${open ? "" : "clamp"} ${can ? "can" : ""}"
+            data-title=${key}
+            title=${can && !open ? item.title : A}
+            @click=${toggle}
+        >
+            ${item.title}
+        </div>`;
+  }
+  /** The button that opens a cut title. Its room is kept on every item, so a title's width never depends on it. */
+  titleChevron(item, key) {
+    if (this.config?.titles === "full") {
+      return A;
+    }
+    if (!this.cutTitles.has(key)) {
+      return b2`<span class="chev-end title-chev"></span>`;
+    }
+    return b2`<button
+            class="chev-end title-chev"
+            aria-label=${item.title}
+            aria-expanded=${this.openedTitles.has(key) ? "true" : "false"}
+            @click=${() => this.toggleTitle(key)}
+        >
+            <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+        </button>`;
+  }
+  toggleTitle(key) {
+    const opened = new Set(this.openedTitles);
+    if (!opened.delete(key)) {
+      opened.add(key);
+    }
+    this.openedTitles = opened;
+  }
+  /** Finds the titles that two lines cut, as only those open on a tap. True when they changed. */
+  findCutTitles() {
+    const cut = new Set(
+      [...this.renderRoot.querySelectorAll(".ti.clamp")].filter((title) => title.scrollHeight > title.clientHeight + 1).map((title) => title.dataset.title ?? "")
+    );
+    this.openedTitles.forEach((key) => this.cutTitles.has(key) && cut.add(key));
+    if (cut.size === this.cutTitles.size && [...cut].every((key) => this.cutTitles.has(key))) {
+      return false;
+    }
+    this.cutTitles = cut;
+    return true;
   }
   /** The day large, the month under it, and the year only when it isn't this year's. */
   badge(time) {
@@ -2413,7 +2486,9 @@ var FeedsCard = class extends i4 {
         this.cramped = cramped;
         return;
       }
-      this.fillRows();
+      if (!this.findCutTitles()) {
+        this.fillRows();
+      }
     });
   }
   /**
@@ -2692,7 +2767,8 @@ var FeedsCard = class extends i4 {
                     transition: transform var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
-                .sect.open > .gh .chev {
+                .sect.open > .gh .chev,
+                .item.opened .chev {
                     transform: rotate(90deg);
                 }
 
@@ -2889,6 +2965,17 @@ var FeedsCard = class extends i4 {
                     overflow-wrap: anywhere;
                 }
 
+                .ti.clamp {
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                }
+
+                .ti.can {
+                    cursor: pointer;
+                }
+
                 /*
                  * The item's buttons, centred against the date. Their icons are smaller than the buttons, so they are
                  * pulled out towards the scrollbar, 3 px off it. A panel's own scrollbar is that close to its content
@@ -2937,6 +3024,29 @@ var FeedsCard = class extends i4 {
                     margin-right: -1px;
                 }
 
+                /*
+                 * A cut title's chevron, last on the row and in line with the headings' chevrons, centred against the date
+                 * as the buttons are. The buttons before it stay inside the row, and their own air is the room between.
+                 */
+                .title-chev {
+                    display: flex;
+                    align-items: center;
+                    height: 32px;
+                    margin-top: 9px;
+                }
+
+                .title-chev > .chev {
+                    flex: none;
+                }
+
+                .act + .title-chev {
+                    margin-left: -12px;
+                }
+
+                .item > .act:has(+ .title-chev) {
+                    margin-right: 0;
+                }
+
                 /* A round icon button: an item's link and its mark. */
                 .ibtn {
                     flex: none;
@@ -2978,6 +3088,8 @@ var FeedsCard = class extends i4 {
 
                     .more:hover,
                     button.gh:hover .chev,
+                    .title-chev:hover .chev,
+                    .item:has(.ti.can:hover) .chev,
                     .cover:hover ~ .chev-end .chev {
                         color: var(--primary-text-color);
                     }
@@ -3020,6 +3132,12 @@ __decorateClass([
 __decorateClass([
   r5()
 ], FeedsCard.prototype, "showAll", 2);
+__decorateClass([
+  r5()
+], FeedsCard.prototype, "openedTitles", 2);
+__decorateClass([
+  r5()
+], FeedsCard.prototype, "cutTitles", 2);
 __decorateClass([
   r5()
 ], FeedsCard.prototype, "sliding", 2);

@@ -34,7 +34,7 @@ import {
 import { browserLanguage, translate } from "./localize/localize";
 import { idsInfo, lookHeader, lookMessage, lookScroll, markBar, nothingToShow, problem, revealIn } from "./look";
 import { SeenStore } from "./seen";
-import { GROUP_LOOKS, SCROLL_MODES } from "./types";
+import { GROUP_LOOKS, SCROLL_MODES, TITLE_MODES } from "./types";
 import type { Feed, FeedsCardConfig, Item, ScrollMode } from "./types";
 
 interface CardRegistration {
@@ -107,6 +107,10 @@ export class FeedsCard extends LitElement {
     @state() private config?: FeedsCardConfig;
     @state() private open?: Section;
     @state() private showAll = new Set<string>();
+    /** The items whose cut title a tap has opened, by `titleKey`. */
+    @state() private openedTitles = new Set<string>();
+    /** The items whose title, cut to two lines, has more to show. */
+    @state() private cutTitles = new Set<string>();
     /** While a fold slides, the card's height follows it. */
     @state() private sliding = false;
     @state() private narrow = false;
@@ -185,6 +189,9 @@ export class FeedsCard extends LitElement {
         }
         if (config.items != null && !(Number.isInteger(config.items) && config.items > 0)) {
             throw error("common.invalid_items");
+        }
+        if (config.titles != null && !TITLE_MODES.includes(config.titles)) {
+            throw error("common.invalid_titles");
         }
         if (config.group_look != null && !GROUP_LOOKS.includes(config.group_look)) {
             throw error("common.invalid_group_look");
@@ -604,7 +611,9 @@ export class FeedsCard extends LitElement {
         item: Item,
         { from, isNew, seen, ruled }: { from: boolean; isNew: boolean; seen: boolean; ruled: boolean },
     ): TemplateResult {
-        const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+        const key = `${feed.entity} ${item.key}`;
+        const opened = this.openedTitles.has(key);
+        const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled", opened && "opened"].filter(Boolean).join(" ");
         const open = this.text("common.open_link");
         const read = this.text("common.mark_read");
         // The button that marks an item read is only on a new item, when they are marked by hand.
@@ -612,8 +621,7 @@ export class FeedsCard extends LitElement {
         return html`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
-                ${from ? html`<div class="from" title=${feed.name}>${feed.name}</div>` : nothing}
-                <div class="ti">${item.title}</div>
+                ${from ? html`<div class="from" title=${feed.name}>${feed.name}</div>` : nothing} ${this.itemTitle(item, key)}
             </div>
             ${
                 item.link || marks
@@ -648,7 +656,69 @@ export class FeedsCard extends LitElement {
                       </div>`
                     : nothing
             }
+            ${this.titleChevron(item, key)}
         </div>`;
+    }
+
+    /** An item's title. A tap opens one that its two lines cut, and shuts it again, as its chevron does. */
+    private itemTitle(item: Item, key: string): TemplateResult {
+        if (this.config?.titles === "full") {
+            return html`<div class="ti">${item.title}</div>`;
+        }
+        const can = this.cutTitles.has(key);
+        const open = this.openedTitles.has(key);
+        // Selecting a part of the title to copy it ends in a click too, which leaves the title as it is.
+        const toggle = can ? () => getSelection()?.toString() || this.toggleTitle(key) : undefined;
+        return html`<div
+            class="ti ${open ? "" : "clamp"} ${can ? "can" : ""}"
+            data-title=${key}
+            title=${can && !open ? item.title : nothing}
+            @click=${toggle}
+        >
+            ${item.title}
+        </div>`;
+    }
+
+    /** The button that opens a cut title. Its room is kept on every item, so a title's width never depends on it. */
+    private titleChevron(item: Item, key: string): TemplateResult | typeof nothing {
+        if (this.config?.titles === "full") {
+            return nothing;
+        }
+        if (!this.cutTitles.has(key)) {
+            return html`<span class="chev-end title-chev"></span>`;
+        }
+        return html`<button
+            class="chev-end title-chev"
+            aria-label=${item.title}
+            aria-expanded=${this.openedTitles.has(key) ? "true" : "false"}
+            @click=${() => this.toggleTitle(key)}
+        >
+            <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+        </button>`;
+    }
+
+    private toggleTitle(key: string): void {
+        const opened = new Set(this.openedTitles);
+        if (!opened.delete(key)) {
+            opened.add(key);
+        }
+        this.openedTitles = opened;
+    }
+
+    /** Finds the titles that two lines cut, as only those open on a tap. True when they changed. */
+    private findCutTitles(): boolean {
+        const cut = new Set(
+            [...this.renderRoot.querySelectorAll<HTMLElement>(".ti.clamp")]
+                .filter((title) => title.scrollHeight > title.clientHeight + 1)
+                .map((title) => title.dataset.title ?? ""),
+        );
+        // An opened title isn't cut any more, and stays one that can be shut.
+        this.openedTitles.forEach((key) => this.cutTitles.has(key) && cut.add(key));
+        if (cut.size === this.cutTitles.size && [...cut].every((key) => this.cutTitles.has(key))) {
+            return false;
+        }
+        this.cutTitles = cut;
+        return true;
     }
 
     /** The day large, the month under it, and the year only when it isn't this year's. */
@@ -844,7 +914,9 @@ export class FeedsCard extends LitElement {
                 this.cramped = cramped;
                 return;
             }
-            this.fillRows();
+            if (!this.findCutTitles()) {
+                this.fillRows();
+            }
         });
     }
 
@@ -1133,7 +1205,8 @@ export class FeedsCard extends LitElement {
                     transition: transform var(--ha-animation-duration-normal, 250ms) ease;
                 }
 
-                .sect.open > .gh .chev {
+                .sect.open > .gh .chev,
+                .item.opened .chev {
                     transform: rotate(90deg);
                 }
 
@@ -1330,6 +1403,17 @@ export class FeedsCard extends LitElement {
                     overflow-wrap: anywhere;
                 }
 
+                .ti.clamp {
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                }
+
+                .ti.can {
+                    cursor: pointer;
+                }
+
                 /*
                  * The item's buttons, centred against the date. Their icons are smaller than the buttons, so they are
                  * pulled out towards the scrollbar, 3 px off it. A panel's own scrollbar is that close to its content
@@ -1378,6 +1462,29 @@ export class FeedsCard extends LitElement {
                     margin-right: -1px;
                 }
 
+                /*
+                 * A cut title's chevron, last on the row and in line with the headings' chevrons, centred against the date
+                 * as the buttons are. The buttons before it stay inside the row, and their own air is the room between.
+                 */
+                .title-chev {
+                    display: flex;
+                    align-items: center;
+                    height: 32px;
+                    margin-top: 9px;
+                }
+
+                .title-chev > .chev {
+                    flex: none;
+                }
+
+                .act + .title-chev {
+                    margin-left: -12px;
+                }
+
+                .item > .act:has(+ .title-chev) {
+                    margin-right: 0;
+                }
+
                 /* A round icon button: an item's link and its mark. */
                 .ibtn {
                     flex: none;
@@ -1419,6 +1526,8 @@ export class FeedsCard extends LitElement {
 
                     .more:hover,
                     button.gh:hover .chev,
+                    .title-chev:hover .chev,
+                    .item:has(.ti.can:hover) .chev,
                     .cover:hover ~ .chev-end .chev {
                         color: var(--primary-text-color);
                     }

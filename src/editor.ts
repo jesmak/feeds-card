@@ -1,7 +1,7 @@
 /**
  * The card's visual editor, in one column: the title and its icon, the feeds with their names and colours, how items
- * are marked seen, how many items a feed's list shows, the attribute holding the entries, how the sections look, and
- * what scrolls, how tall and with what bar. The rows or pixels a card is held to are set in YAML only.
+ * are marked seen, how many items a feed's list shows and how their titles, the attribute holding the entries, how the
+ * sections look, and what scrolls and how tall. The rows or pixels a card is held to are set in YAML only.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
@@ -13,7 +13,7 @@ import { feedConfigs, feedName, feedSensors } from "./feeds";
 import type { HomeAssistant } from "./hass";
 import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { GROUP_LOOKS, SCROLL_MODES } from "./types";
+import { GROUP_LOOKS, SCROLL_MODES, TITLE_MODES } from "./types";
 import type { FeedConfig, FeedsCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -23,6 +23,7 @@ interface SchemaEntry {
 const DEFAULTS: Record<string, unknown> = {
     mark: "auto",
     items: DEFAULT_ITEMS,
+    titles: "clamp",
     attribute: "entries",
     group_look: "panel",
     scroll: "section",
@@ -62,6 +63,7 @@ function optionsSchema(text: (key: string) => string, held: boolean, single: boo
     return [
         dropdown("mark", ["auto", "manual"], text),
         { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
+        dropdown("titles", TITLE_MODES, text),
         { name: "attribute", selector: { text: {} } },
         ...(single ? [] : [dropdown("group_look", GROUP_LOOKS, text), dropdown("scroll", SCROLL_MODES, text)]),
         ...listRowsField(held),

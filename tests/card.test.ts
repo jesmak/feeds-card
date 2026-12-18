@@ -681,6 +681,38 @@ describe("an only feed", () => {
         expect(root(element).querySelector(".mark-all")).toBeNull();
     });
 
+    it("scrolls as a whole and has no panel, whatever the options for several feeds say", async () => {
+        const element = await card(fakeHass([BULLETINS]).hass, { ...only, scroll: "section", group_look: "panel" });
+        expect([...root(element).querySelector(".list")!.classList]).toEqual(expect.arrayContaining(["by-list", "look-scroll", "plain"]));
+        expect(root(element).querySelector(".panels, .body")).toBeNull();
+    });
+
+    it("keeps an item seen in the automatic mode in its place, no longer counted as new", async () => {
+        const element = await card(fakeHass([BULLETINS], { [key]: ["b1", "b3"] }).hass, only);
+        const link = root(element).querySelectorAll<HTMLAnchorElement>(".item a.ibtn")[1];
+        link.addEventListener("click", (event) => event.preventDefault());
+        expect(isNew(element)).toEqual([false, true, false]);
+        link.click();
+        await settle(element);
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
+        expect(isNew(element)).toEqual([false, false, false]);
+        expect(pill(element)).toBeUndefined();
+        expect(root(element).querySelector(".mark-all")).toBeNull();
+    });
+
+    it("says what is new in place of a hidden title, beside the button that marks all read", async () => {
+        const element = await card(fakeHass([BULLETINS], { [key]: ["b1"] }).hass, { ...only, title: " " });
+        expect(root(element).querySelector(".look-title")?.textContent).toBe("2 new");
+        expect(root(element).querySelector(".look-header .mark-all")).not.toBeNull();
+    });
+
+    it("can be held to three rows and no lower", () => {
+        const element = document.createElement("feeds-card") as FeedsCard;
+        const set = (rows: number) => () => element.setConfig({ type: "custom:feeds-card", ...only, rows });
+        expect(set(2)).toThrow("at least 3");
+        expect(set(3)).not.toThrow();
+    });
+
     it("never leaves a new item among those behind the line", async () => {
         const element = await card(fakeHass([BULLETINS], { [key]: ["b1", "b3"] }).hass, { ...only, items: 1 });
         expect(openTitles(element)).toEqual(["Title b3", "Title b2"]);

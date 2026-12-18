@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { compactFeeds, configFromForm } from "../src/editor";
+import type { FeedsCardEditor } from "../src/editor";
+import type { HomeAssistant } from "../src/hass";
 
 describe("the editor's configuration", () => {
     it("writes a feed with only its sensor as the entity id, and keeps a name or a colour", () => {
@@ -29,5 +31,36 @@ describe("the editor's configuration", () => {
                 list_rows: 6,
             }),
         ).toEqual({ type: "custom:feeds-card", icon: "mdi:rss", entities: ["sensor.news"], group_look: "plain", list_rows: 6 });
+    });
+});
+
+describe("the editor's form", () => {
+    interface Form extends HTMLElement {
+        schema: Array<{ name: string }>;
+        computeHelper: (entry: { name: string }) => string | undefined;
+    }
+
+    async function forms(entities: string[]): Promise<Form[]> {
+        const element = document.createElement("feeds-card-editor") as FeedsCardEditor;
+        element.setConfig({ type: "custom:feeds-card", entities });
+        const news = { entity_id: "sensor.news", state: "1", last_changed: "", attributes: { friendly_name: "City news", entries: [] } };
+        element.hass = { language: "en", states: { "sensor.news": news } } as unknown as HomeAssistant;
+        document.body.append(element);
+        await element.updateComplete;
+        return [...element.shadowRoot!.querySelectorAll<Form>("ha-form")];
+    }
+
+    const names = (shown: Form[]) => shown.flatMap((form) => form.schema.map((entry) => entry.name));
+    const titleHelper = (shown: Form[]) => shown[0].computeHelper({ name: "title" });
+
+    it("has no heading look or scroll for an only feed, and names the feed as the default title", async () => {
+        const one = await forms(["sensor.news"]);
+        expect(names(one)).not.toContain("group_look");
+        expect(names(one)).not.toContain("scroll");
+        expect(titleHelper(one)).toContain("the title shown is City news.");
+
+        const two = await forms(["sensor.news", "sensor.blog"]);
+        expect(names(two)).toEqual(expect.arrayContaining(["group_look", "scroll"]));
+        expect(titleHelper(two)).toContain("the title shown is Feeds.");
     });
 });

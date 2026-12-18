@@ -9,7 +9,7 @@ import { customElement, property, state } from "lit/decorators.js";
 
 import { DEFAULT_ITEMS } from "./const";
 import { dropdown, editorHelperStyle, helperOf, listRowsField } from "./editor-parts";
-import { feedConfigs, feedSensors } from "./feeds";
+import { feedConfigs, feedName, feedSensors } from "./feeds";
 import type { HomeAssistant } from "./hass";
 import { DEFAULT_LIST_ROWS, heightStyle } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
@@ -57,13 +57,13 @@ function feedsSchema(hass: HomeAssistant, attribute: string, text: (key: string)
     ];
 }
 
-function optionsSchema(text: (key: string) => string, held: boolean) {
+/** An only feed has no heading, so how headings look and whether they scroll do nothing. */
+function optionsSchema(text: (key: string) => string, held: boolean, single: boolean) {
     return [
         dropdown("mark", ["auto", "manual"], text),
         { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
         { name: "attribute", selector: { text: {} } },
-        dropdown("group_look", GROUP_LOOKS, text),
-        dropdown("scroll", SCROLL_MODES, text),
+        ...(single ? [] : [dropdown("group_look", GROUP_LOOKS, text), dropdown("scroll", SCROLL_MODES, text)]),
         ...listRowsField(held),
     ];
 }
@@ -132,7 +132,7 @@ export class FeedsCardEditor extends LitElement {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "")}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "", feedConfigs(this.config.entities).length === 1)}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
@@ -151,8 +151,10 @@ export class FeedsCardEditor extends LitElement {
         return translate(this.language(), key);
     }
 
+    /** The title's helper names the default title, which is an only feed's name. */
     private helper(name: string): string | undefined {
-        return helperOf((key) => this.text(key), name, this.text("common.title"));
+        const feeds = feedConfigs(this.config.entities);
+        return helperOf((key) => this.text(key), name, feeds.length === 1 ? feedName(this.hass, feeds[0]) : this.text("common.title"));
     }
 
     private language(): string {

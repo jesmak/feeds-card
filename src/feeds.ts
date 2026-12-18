@@ -14,6 +14,17 @@ export function feedConfigs(entities: FeedsCardConfig["entities"] | string | und
         .filter((entry): entry is FeedConfig => typeof entry?.entity === "string" && entry.entity !== "");
 }
 
+/** A feed's name: its own in the configuration, or its sensor's. */
+export function feedName(hass: HomeAssistant | undefined, { entity, name }: FeedConfig): string {
+    const state = hass?.states[entity];
+    return (
+        name ||
+        (state && hass?.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }])) ||
+        (state?.attributes.friendly_name as string | undefined) ||
+        entity
+    );
+}
+
 /** The sensors whose attribute holds a list, the feeds a card can show. */
 export function feedSensors(hass: HomeAssistant, attribute = "entries"): string[] {
     return Object.values(hass.states)

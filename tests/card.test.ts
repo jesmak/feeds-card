@@ -320,9 +320,10 @@ describe("items without a date", () => {
 });
 
 describe("the least rows", () => {
-    // The header and edges take 78 px, each heading 40 with 10 between two, and an item 50. The new list has a heading too.
+    // The header and edges take 78 px, each heading 40 with 10 between two, and an item 50. The new list has a heading too,
+    // and an only feed has none.
     it("fit the header, a heading per feed and for the new list, and one item", () => {
-        expect(minRows({ entities: ["sensor.a"] })).toBe(4);
+        expect(minRows({ entities: ["sensor.a"] })).toBe(3);
         expect(minRows({ entities: ["sensor.a", "sensor.b"] })).toBe(5);
         expect(minRows({ entities: ["sensor.a", "sensor.b", "sensor.c", "sensor.d", "sensor.e", "sensor.f"] })).toBe(8);
     });
@@ -624,16 +625,65 @@ describe("opening a link", () => {
 
 describe("the open section", () => {
     it("falls back to the new list when the open feed is taken out of the card", async () => {
-        const { hass } = fakeHass([WARNINGS, BULLETINS], {
+        const blog = feed("sensor.blog", "Blog", [["p1", "2026-08-01T09:00:00Z"]]);
+        const { hass } = fakeHass([WARNINGS, BULLETINS, blog], {
             [`${STORE_PREFIX}sensor.warnings`]: ["w1"],
             [`${STORE_PREFIX}sensor.bulletins`]: ["b1", "b2", "b3"],
+            [`${STORE_PREFIX}sensor.blog`]: ["p1"],
         });
-        const element = await card(hass);
+        const element = await card(hass, { entities: ["sensor.warnings", "sensor.bulletins", "sensor.blog"] });
         root(element).querySelectorAll<HTMLButtonElement>("button.gh")[1].click();
         await settle(element);
         expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
-        element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings"] });
+        element.setConfig({ type: "custom:feeds-card", entities: ["sensor.warnings", "sensor.blog"] });
         await settle(element);
         expect(openTitles(element)).toEqual(["Title w2"]);
+    });
+});
+
+describe("an only feed", () => {
+    const only = { entities: ["sensor.bulletins"] };
+    const key = `${STORE_PREFIX}sensor.bulletins`;
+    const isNew = (element: FeedsCard) => [...root(element).querySelectorAll(".item")].map((i) => i.matches(".new:not(.seen)"));
+
+    it("is one open list with no heading and nothing to fold, its new items among the others", async () => {
+        const element = await card(fakeHass([BULLETINS], { [key]: ["b1"] }).hass, only);
+        expect(root(element).querySelectorAll(".gh, .cover, .chev, [aria-expanded]")).toHaveLength(0);
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
+        expect(isNew(element)).toEqual([true, true, false]);
+        expect(pill(element)).toBe("2 new");
+    });
+
+    it("is open when nothing is new too", async () => {
+        const element = await card(fakeHass([BULLETINS]).hass, only);
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
+        expect(root(element).querySelector(".mark-all")).toBeNull();
+    });
+
+    it("gives the card its name as the title, unless the card has its own or there are other feeds", async () => {
+        const title = (element: FeedsCard) => root(element).querySelector(".look-title")?.textContent;
+        const { hass } = fakeHass([WARNINGS, BULLETINS]);
+        expect(title(await card(hass, only))).toBe("Bulletins");
+        expect(title(await card(hass, { entities: [{ entity: "sensor.bulletins", name: "Security" }] }))).toBe("Security");
+        expect(title(await card(hass, { ...only, title: "News" }))).toBe("News");
+        expect(title(await card(hass))).toBe("Feeds");
+    });
+
+    it("marks an item read in its place, and all of them from the header", async () => {
+        const element = await card(fakeHass([BULLETINS], { [key]: [] }).hass, { ...only, mark: "manual" });
+        root(element).querySelectorAll<HTMLButtonElement>(".item .mark")[1].click();
+        await settle(element);
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2", "Title b1"]);
+        expect(isNew(element)).toEqual([true, false, true]);
+        root(element).querySelector<HTMLButtonElement>(".look-header .mark-all")!.click();
+        await settle(element);
+        expect(isNew(element)).toEqual([false, false, false]);
+        expect(root(element).querySelector(".mark-all")).toBeNull();
+    });
+
+    it("never leaves a new item among those behind the line", async () => {
+        const element = await card(fakeHass([BULLETINS], { [key]: ["b1", "b3"] }).hass, { ...only, items: 1 });
+        expect(openTitles(element)).toEqual(["Title b3", "Title b2"]);
+        expect(root(element).querySelector(".more")?.textContent?.trim()).toBe("+ 1 more");
     });
 });

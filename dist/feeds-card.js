@@ -760,6 +760,10 @@ function feedConfigs(entities) {
   const list = typeof entities === "string" ? [entities] : Array.isArray(entities) ? entities : [];
   return list.map((entry) => typeof entry === "string" ? { entity: entry } : entry).filter((entry) => typeof entry?.entity === "string" && entry.entity !== "");
 }
+function feedName(hass, { entity, name }) {
+  const state = hass?.states[entity];
+  return name || state && hass?.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }]) || state?.attributes.friendly_name || entity;
+}
 function feedSensors(hass, attribute = "entries") {
   return Object.values(hass.states).filter(
     (state) => !!state && state.entity_id.startsWith("sensor.") && Array.isArray(state.attributes[attribute])
@@ -1127,13 +1131,12 @@ function feedsSchema(hass, attribute, text2) {
     }
   ];
 }
-function optionsSchema(text2, held) {
+function optionsSchema(text2, held, single) {
   return [
     dropdown("mark", ["auto", "manual"], text2),
     { name: "items", selector: { number: { min: 1, max: 100, step: 1, mode: "box" } } },
     { name: "attribute", selector: { text: {} } },
-    dropdown("group_look", GROUP_LOOKS, text2),
-    dropdown("scroll", SCROLL_MODES, text2),
+    ...single ? [] : [dropdown("group_look", GROUP_LOOKS, text2), dropdown("scroll", SCROLL_MODES, text2)],
     ...listRowsField(held)
   ];
 }
@@ -1194,7 +1197,7 @@ var FeedsCardEditor = class extends i4 {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "")}
+                .schema=${optionsSchema((key) => this.text(key), heightStyle(this.config, "grid") !== "", feedConfigs(this.config.entities).length === 1)}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
@@ -1208,8 +1211,10 @@ var FeedsCardEditor = class extends i4 {
   text(key) {
     return translate(this.language(), key);
   }
+  /** The title's helper names the default title, which is an only feed's name. */
   helper(name) {
-    return helperOf((key) => this.text(key), name, this.text("common.title"));
+    const feeds = feedConfigs(this.config.entities);
+    return helperOf((key) => this.text(key), name, feeds.length === 1 ? feedName(this.hass, feeds[0]) : this.text("common.title"));
   }
   language() {
     return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
@@ -1766,14 +1771,16 @@ var UNSEEN = "unseen";
 var NONE = "none";
 var CARD_EDGES_PX = 34;
 var HEADER_PX = 44;
+var QUIET_PX = 14;
 var HEADING_PX = 40;
 var PANEL_GAP_PX = 10;
 var ITEM_PX = 50;
 var NARROW_PX = 400;
 var px = (value) => parseFloat(value) || 0;
 function minRows(config) {
-  const sections = feedConfigs(config.entities).length + 1;
-  const height = CARD_EDGES_PX + HEADER_PX + sections * HEADING_PX + (sections - 1) * PANEL_GAP_PX + ITEM_PX;
+  const feeds = feedConfigs(config.entities).length;
+  const above = feeds > 1 ? (feeds + 1) * HEADING_PX + feeds * PANEL_GAP_PX : QUIET_PX;
+  const height = CARD_EDGES_PX + HEADER_PX + above + ITEM_PX;
   let rows = 1;
   while (rowsHeight(rows) < height) {
     rows++;
@@ -1911,8 +1918,12 @@ var FeedsCard = class extends i4 {
   mode() {
     return this.config?.mark === "manual" ? "manual" : "auto";
   }
+  /** An only feed is one open list with its new items among the others: no headings, no folds and no list of new items. */
+  single() {
+    return this.feeds.length === 1;
+  }
   scrollMode() {
-    return this.cramped ? "list" : this.config?.scroll ?? "section";
+    return this.cramped || this.single() ? "list" : this.config?.scroll ?? "section";
   }
   connectedCallback() {
     super.connectedCallback();
@@ -1966,10 +1977,9 @@ var FeedsCard = class extends i4 {
     }
     this.feeds = configs.map((c5, index) => {
       const state = this.hass?.states[c5.entity];
-      const name = c5.name || state && this.hass?.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }]) || state?.attributes.friendly_name || c5.entity;
       return {
         entity: c5.entity,
-        name,
+        name: feedName(this.hass, c5),
         color: cssColor(c5.color) ?? FEED_COLORS[index % FEED_COLORS.length],
         items: readItems(state, this.config?.attribute)
       };
@@ -2043,7 +2053,7 @@ var FeedsCard = class extends i4 {
     const trouble = this.trouble();
     const open = this.openSection();
     const untitled = typeof this.config.title === "string" && this.config.title.trim() === "";
-    const title = this.config.title ?? this.text("common.title");
+    const title = this.config.title ?? (this.single() ? this.feeds[0].name : this.text("common.title"));
     if (trouble) {
       return b2`<ha-card style=${this.cardStyle()} class=${this.cardClass()}>
                 ${untitled ? this.statusHeader(void 0) : this.header(title, void 0, void 0)}${trouble}
@@ -2052,16 +2062,21 @@ var FeedsCard = class extends i4 {
     const fresh = this.unseen.filter((u5) => !u5.seen).length;
     const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
     const quiet = this.unseen.length === 0 ? this.nothingNew() : void 0;
-    const list = ["list", this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
+    const single = this.single();
+    const list = ["list", single || this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
     if (this.scrollMode() === "list") {
       list.push("look-scroll");
     }
+    if (single) {
+      list.push("single");
+    }
+    const markAll = single && fresh > 0;
     return b2`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                ${untitled ? this.statusHeader(fresh > 0 ? count : quiet) : this.header(title, fresh > 0 ? count : void 0, quiet)}
+                ${untitled ? this.statusHeader(fresh > 0 ? count : quiet, markAll) : this.header(title, fresh > 0 ? count : void 0, quiet, markAll)}
                 <div class=${list.join(" ")}>
-                    ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : A}
-                    ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
+                    ${single ? this.singleFeed(this.feeds[0]) : b2`${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : A}
+                              ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}`}
                 </div>
             </ha-card>
         `;
@@ -2103,23 +2118,33 @@ var FeedsCard = class extends i4 {
   disc() {
     return this.config?.icon ? b2`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : A;
   }
-  /** The title with the count of new items beside it, and under it the line that says nothing is new. */
-  header(title, count, quiet) {
+  markAllButton() {
+    const markAll = this.text("common.mark_all");
+    return b2`<button class="tbtn mark-all" title=${markAll} aria-label=${markAll} @click=${this.markAll}>
+            <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
+        </button>`;
+  }
+  /**
+   * The title with the count of new items beside it, and under it the line that says nothing is new. An only feed's
+   * button to mark all read is here too, as it has no heading.
+   */
+  header(title, count, quiet, markAll = false) {
     return b2`<div class="look-header">
                 ${this.disc()}
                 <div class="look-title" title=${title}>${title}</div>
-                ${count ? b2`<span class="pill">${count}</span>` : A}
+                ${count ? b2`<span class="pill">${count}</span>` : A} ${markAll ? this.markAllButton() : A}
             </div>
             ${quiet ? b2`<div class="look-sub" title=${quiet}>${quiet}</div>` : A}`;
   }
   /** With no title, what is new, or that nothing is, stands in its place. With neither and no icon there is no header. */
-  statusHeader(status) {
+  statusHeader(status, markAll = false) {
     if (!status && !this.config?.icon) {
       return A;
     }
     return b2`<div class="look-header">
             ${this.disc()}
             <div class="look-title status" title=${status ?? ""}>${status ?? ""}</div>
+            ${markAll ? this.markAllButton() : A}
         </div>`;
   }
   /** A section's content, which is what scrolls when only the open section does. */
@@ -2128,7 +2153,6 @@ var FeedsCard = class extends i4 {
   }
   unseenSection(isOpen) {
     const label = this.text("common.unseen_section");
-    const markAll = this.text("common.mark_all");
     return b2`<div class="sect ${isOpen ? "open" : ""}">
             <div class="gh">
                 <button
@@ -2139,9 +2163,7 @@ var FeedsCard = class extends i4 {
                     @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
                 ></button>
                 <span class="gh-name">${label}</span>
-                <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
-                    <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
-                </button>
+                ${this.markAllButton()}
                 <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </div>
             ${this.fold(
@@ -2150,7 +2172,7 @@ var FeedsCard = class extends i4 {
         c4(
           this.unseen,
           (u5) => `${u5.feed.entity} ${u5.item.key}`,
-          (u5, index) => this.itemRow(u5.feed, u5.item, { from: true, seen: u5.seen, ruled: index > 0 })
+          (u5, index) => this.itemRow(u5.feed, u5.item, { from: true, isNew: true, seen: u5.seen, ruled: index > 0 })
         )
       )
     )}
@@ -2166,14 +2188,7 @@ var FeedsCard = class extends i4 {
     const unseenKeys = new Set(own.map((u5) => u5.item.key));
     const fresh = own.filter((u5) => !u5.seen).length;
     const items = (feed.items ?? []).filter((item) => !unseenKeys.has(item.key));
-    const limit = this.config?.items ?? DEFAULT_ITEMS;
-    const all = this.showAll.has(feed.entity);
     const count = !feed.items ? this.text(this.hass?.states[feed.entity] ? "common.unavailable" : "common.not_found") : fresh > 0 ? this.text("common.count_unseen", { n: items.length, unseen: fresh }) : String(items.length);
-    const rows = (shown, first) => c4(
-      shown,
-      (item) => item.key,
-      (item, index) => this.itemRow(feed, item, { from: false, seen: true, ruled: !first || index > 0 })
-    );
     return b2`<div class="sect ${isOpen ? "open" : ""}" style="--fc: ${feed.color}">
             <button class="gh" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}>
                 <span class="dot"></span>
@@ -2181,27 +2196,46 @@ var FeedsCard = class extends i4 {
                 <span class="count">${count}</span>
                 <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </button>
-            ${this.fold(
-      isOpen,
-      this.body(
-        items.length === 0 ? this.emptyNote(feed, unseenKeys.size > 0) : b2`${rows(items.slice(0, limit), true)}
-                          ${items.length > limit ? b2`${this.fold(all, b2`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
-                                        <button
-                                            class="more"
-                                            aria-expanded=${all ? "true" : "false"}
-                                            @click=${() => this.toggleAll(feed.entity)}
-                                        >
-                                            ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
-                                        </button>` : A}`
-      )
-    )}
+            ${this.fold(isOpen, this.body(items.length === 0 ? this.emptyNote(feed, unseenKeys.size > 0) : this.feedItems(feed, items)))}
         </div>`;
   }
-  itemRow(feed, item, { from, seen, ruled }) {
-    const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+  /** The only feed's items, every one of them, as there is no list of new items above. */
+  singleFeed(feed) {
+    const items = feed.items ?? [];
+    return b2`<div class="sect open" style="--fc: ${feed.color}">
+            ${items.length === 0 ? this.emptyNote(feed, false) : this.feedItems(feed, items)}
+        </div>`;
+  }
+  /** A feed's items up to the limit, and the rest behind a line under them. A new item is never among the rest. */
+  feedItems(feed, items) {
+    const unseen = new Map(this.unseen.filter((u5) => u5.feed === feed).map((u5) => [u5.item.key, u5]));
+    const limit = Math.max(
+      this.config?.items ?? DEFAULT_ITEMS,
+      items.reduce((last, item, index) => unseen.has(item.key) ? index + 1 : last, 0)
+    );
+    const all = this.showAll.has(feed.entity);
+    const rows = (shown, first) => c4(
+      shown,
+      (item) => item.key,
+      (item, index) => this.itemRow(feed, item, {
+        from: false,
+        isNew: unseen.has(item.key),
+        seen: unseen.get(item.key)?.seen ?? true,
+        ruled: !first || index > 0
+      })
+    );
+    return b2`${rows(items.slice(0, limit), true)}
+        ${items.length > limit ? b2`${this.fold(all, b2`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
+                      <button class="more" aria-expanded=${all ? "true" : "false"} @click=${() => this.toggleAll(feed.entity)}>
+                          ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
+                      </button>` : A}`;
+  }
+  /** An item. `from` names its feed, for the list that mixes them. */
+  itemRow(feed, item, { from, isNew, seen, ruled }) {
+    const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
     const open = this.text("common.open_link");
     const read2 = this.text("common.mark_read");
-    const marks = from && this.mode() === "manual";
+    const marks = isNew && this.mode() === "manual";
     return b2`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
@@ -2591,6 +2625,15 @@ var FeedsCard = class extends i4 {
                     border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
                 }
 
+                /* An only feed has no heading, so its items start at the list's top. */
+                .single > .sect {
+                    padding: 0;
+                }
+
+                .single.look-scroll::-webkit-scrollbar-track {
+                    margin-block: 7px;
+                }
+
                 .gh {
                     flex: none;
                     position: relative;
@@ -2666,6 +2709,15 @@ var FeedsCard = class extends i4 {
 
                 .tbtn ha-icon {
                     display: none;
+                }
+
+                /* In the header the title and the count need the room sooner. */
+                .narrow .look-header .mark-text {
+                    display: none;
+                }
+
+                .narrow .look-header .tbtn ha-icon {
+                    display: flex;
                 }
 
                 /* 300 px of card, less its narrow padding and border. */

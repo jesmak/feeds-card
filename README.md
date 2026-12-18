@@ -17,7 +17,7 @@ above them.
 A custom card for news, notices and advisories that come as RSS or Atom feeds. Each feed is a list of its own that
 folds away, so a feed that posts twice a year isn't buried under one that posts every day. The items you haven't seen
 yet, from every feed, are gathered into one list at the top, newest first. Most of the time that list is empty, and the
-card is a title and a line per feed.
+card is a title and a line per feed. A card with only one feed is simply that feed's list, always open.
 
 What you have seen is kept in Home Assistant for each user, not in the browser, so an item read on the desktop isn't new
 again on the phone. An item is seen once it has been on screen for a moment, or once you mark it read, as you choose.
@@ -49,25 +49,25 @@ setup form.
 
 ## Options
 
-| Name             | Type    | Description                                                                                                                                                                                                             | Default           |
-| ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `type`           | string  | `custom:feeds-card`                                                                                                                                                                                                     | required          |
-| `entities`       | list    | The feed sensors, each a list of its own. An entity id, or an object with `entity`, `name` to replace the sensor's name and `color` for the feed, one of Home Assistant's colour names such as `red`, or any CSS colour | required          |
-| `title`          | string  | Shown at the top of the card, with the number of new items beside it. Set to a space, the card has no title and the number of new items takes its place                                                                 | Feeds, translated |
-| `icon`           | string  | An icon before the title                                                                                                                                                                                                |                   |
-| `mark`           | string  | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                       | `auto`            |
-| `items`          | number  | How many items a feed's list shows. The rest open from a line under them                                                                                                                                                | `5`               |
-| `attribute`      | string  | The sensor attribute that holds the entries                                                                                                                                                                             | `entries`         |
-| `group_look`     | string  | How the feeds are drawn. `panel` sets each on a panel of its own, `plain` shows only their headings, with a line between them                                                                                           | `panel`           |
-| `scroll`         | string  | What scrolls when the card has less room than its content. `section` scrolls the open feed under the headings, which stay in view, `list` scrolls the whole list                                                        | `section`         |
-| `list_rows`      | number  | The greatest height of what scrolls, in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes))                                                                               | `4`               |
-| `hide_scrollbar` | boolean | Hides the scrollbar of what scrolls. Its edge still fades where there is more                                                                                                                                           | `false`           |
-| `rows`           | number  | Holds the card to this many rows of a sections view, where there is no layout tab ([Sizes](#sizes))                                                                                                                     |                   |
-| `height`         | number  | Holds the card to this many pixels, for a dashboard fitted by the pixel. `rows` wins over it                                                                                                                            |                   |
+| Name             | Type    | Description                                                                                                                                                                                                             | Default                                   |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `type`           | string  | `custom:feeds-card`                                                                                                                                                                                                     | required                                  |
+| `entities`       | list    | The feed sensors, each a list of its own. An entity id, or an object with `entity`, `name` to replace the sensor's name and `color` for the feed, one of Home Assistant's colour names such as `red`, or any CSS colour | required                                  |
+| `title`          | string  | Shown at the top of the card, with the number of new items beside it. Set to a space, the card has no title and the number of new items takes its place                                                                 | Feeds, translated, or an only feed's name |
+| `icon`           | string  | An icon before the title                                                                                                                                                                                                |                                           |
+| `mark`           | string  | What makes an item seen. `auto` once it has been on screen for a moment, `manual` with a button on each item and one for them all                                                                                       | `auto`                                    |
+| `items`          | number  | How many items a feed's list shows. The rest open from a line under them                                                                                                                                                | `5`                                       |
+| `attribute`      | string  | The sensor attribute that holds the entries                                                                                                                                                                             | `entries`                                 |
+| `group_look`     | string  | How the feeds are drawn. `panel` sets each on a panel of its own, `plain` shows only their headings, with a line between them                                                                                           | `panel`                                   |
+| `scroll`         | string  | What scrolls when the card has less room than its content. `section` scrolls the open feed under the headings, which stay in view, `list` scrolls the whole list                                                        | `section`                                 |
+| `list_rows`      | number  | The greatest height of what scrolls, in rows of a sections view, 1 or more, while the card's height follows its content ([Sizes](#sizes))                                                                               | `4`                                       |
+| `hide_scrollbar` | boolean | Hides the scrollbar of what scrolls. Its edge still fades where there is more                                                                                                                                           | `false`                                   |
+| `rows`           | number  | Holds the card to this many rows of a sections view, where there is no layout tab ([Sizes](#sizes))                                                                                                                     |                                           |
+| `height`         | number  | Holds the card to this many pixels, for a dashboard fitted by the pixel. `rows` wins over it                                                                                                                            |                                           |
 
 Every option is in the visual editor, except `hide_scrollbar`, `rows` and `height`, which are set in YAML. The editor
-leaves `list_rows` out on a card held by `rows` or `height`, where it does nothing. In a
-sections view the layout tab sets the card's rows. `rows` and `height` are for where there is no layout tab, such as a masonry or panel view, or a stack or
+leaves `list_rows` out on a card held by `rows` or `height`, and `group_look` and `scroll` on a card with only one feed,
+where they do nothing. In a sections view the layout tab sets the card's rows. `rows` and `height` are for where there is no layout tab, such as a masonry or panel view, or a stack or
 other card the card is inside, even in a sections view. A feed without a colour of its own gets one from the theme's
 palette, in the order the feeds are given.
 
@@ -89,6 +89,13 @@ all.
 A feed that can't be read says so on its heading, and opened, why. The sensor may be missing, hold no feed or be
 unavailable right now.
 
+### Only one feed
+
+With one feed in `entities` there is nothing to keep apart, so the card is one list that is always open. It has no
+heading to fold it by, and the feed's name is the card's title unless `title` gives another. New items are in their
+places among the others, with the coloured frame on their dates, and the list is longer than `items` when that is what
+it takes to show every new one.
+
 ### Marking items seen
 
 With `mark: auto`, an item is seen once most of it has been on screen for a second and a half, while the page is in
@@ -103,7 +110,8 @@ With `mark: manual`, each new item has a button that marks it read, and a marked
 card narrower than 400 pixels that button is under the one that opens the link.
 
 Mark all read, on the new list's heading, marks every new item and empties the list, in both modes. On a card narrower
-than 300 pixels it is an icon.
+than 300 pixels it is an icon. With only one feed it is beside the card's title while something is new, as an icon on a
+card narrower than 400 pixels, and a marked item stays in its place.
 
 The first time you load a feed, everything already in it counts as seen, so the new list starts empty rather than
 holding the whole feed. Each Home Assistant user has their own seen items, kept per feed sensor, so two cards showing
@@ -117,11 +125,12 @@ pixels the card's padding is smaller.
 The card's height follows its content, as long as nothing holds it. With nothing open it is its title and the feeds'
 headings. The open feed grows to `list_rows` rows of a sections view, four by default, and scrolls from there on,
 under the headings. With `scroll: list` the whole list scrolls instead, headings included, and `list_rows` is the
-list's greatest height. In a sections view the card always ends on a whole row.
+list's greatest height. An only feed's list is always open, so the card is as tall as that list needs, up to the same
+`list_rows`. In a sections view the card always ends on a whole row.
 
 The card is held to a height by rows set in the layout tab of a sections view, or by `rows` where there is no layout
 tab. Then it is that tall whatever it shows, and what scrolls has the room the rest leaves. The fewest rows fit the
-title, every heading and one item, so they grow with the number of feeds, and are five for two feeds. Outside a sections
+title, every heading and one item, so they grow with the number of feeds, and are three for one feed and five for two. Outside a sections
 view a row is 56 pixels with 8 pixels between two, so five rows are 312 pixels. `height` holds the card in pixels
 instead, from the height of its fewest rows up. A card held lower than its fewest rows, as `grid_options` in YAML can
 hold it, scrolls its whole list, as the open feed would have no room under the headings.
@@ -145,7 +154,8 @@ removed.
   what scrolls now always fades its edge and shows its scrollbar.
 
 Each feed is now drawn on a panel. `group_look: plain` brings back the bare headings. An item's title is no longer a
-link, and a button at the item's end opens it. Mark all read is there in the automatic mode too.
+link, and a button at the item's end opens it. Mark all read is there in the automatic mode too. A card with only one
+feed no longer folds, and without a `title` it shows the feed's name.
 
 ## Examples
 

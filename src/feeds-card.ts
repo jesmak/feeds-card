@@ -16,7 +16,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { CARD_VERSION, DEFAULT_ITEMS, FEED_COLORS, SEEN_AFTER_MS, SEEN_RATIO } from "./const";
 import "./editor";
 import { ScrollFade, fadeStyles } from "./fade";
-import { cssColor, feedConfigs, feedSensors, readItems } from "./feeds";
+import { cssColor, feedConfigs, feedName, feedSensors, readItems } from "./feeds";
 import type { HomeAssistant } from "./hass";
 import {
     cardSize,
@@ -59,11 +59,12 @@ interface Unseen {
 }
 
 /**
- * The parts a held card always shows, measured live: its padding and border, the header with the room under it, a
- * section's heading on its panel, the room between two panels, and an item of two lines.
+ * The parts a held card always shows, measured live: its padding and border, the header with the room under it, the line
+ * that says nothing is new, a section's heading on its panel, the room between two panels, and an item of two lines.
  */
 const CARD_EDGES_PX = 34;
 const HEADER_PX = 44;
+const QUIET_PX = 14;
 const HEADING_PX = 40;
 const PANEL_GAP_PX = 10;
 const ITEM_PX = 50;
@@ -75,11 +76,13 @@ const px = (value: string) => parseFloat(value) || 0;
 
 /**
  * The least rows the card can be held to. They fit the header, the heading of every section, the new list's among them,
- * and one item of two lines under the open one. An item with more scrolls.
+ * and one item of two lines under the open one. An item with more scrolls. An only feed has no heading, and the line that
+ * says nothing is new is above its items.
  */
 export function minRows(config: Pick<FeedsCardConfig, "entities">): number {
-    const sections = feedConfigs(config.entities).length + 1;
-    const height = CARD_EDGES_PX + HEADER_PX + sections * HEADING_PX + (sections - 1) * PANEL_GAP_PX + ITEM_PX;
+    const feeds = feedConfigs(config.entities).length;
+    const above = feeds > 1 ? (feeds + 1) * HEADING_PX + feeds * PANEL_GAP_PX : QUIET_PX;
+    const height = CARD_EDGES_PX + HEADER_PX + above + ITEM_PX;
     let rows = 1;
     while (rowsHeight(rows) < height) {
         rows++;
@@ -225,8 +228,13 @@ export class FeedsCard extends LitElement {
         return this.config?.mark === "manual" ? "manual" : "auto";
     }
 
+    /** An only feed is one open list with its new items among the others: no headings, no folds and no list of new items. */
+    private single(): boolean {
+        return this.feeds.length === 1;
+    }
+
     private scrollMode(): ScrollMode {
-        return this.cramped ? "list" : (this.config?.scroll ?? "section");
+        return this.cramped || this.single() ? "list" : (this.config?.scroll ?? "section");
     }
 
     public connectedCallback(): void {
@@ -287,14 +295,9 @@ export class FeedsCard extends LitElement {
         }
         this.feeds = configs.map((c, index) => {
             const state = this.hass?.states[c.entity];
-            const name =
-                c.name ||
-                (state && this.hass?.formatEntityName?.(state, [{ type: "device" }, { type: "entity" }])) ||
-                (state?.attributes.friendly_name as string | undefined) ||
-                c.entity;
             return {
                 entity: c.entity,
-                name,
+                name: feedName(this.hass, c),
                 color: cssColor(c.color) ?? FEED_COLORS[index % FEED_COLORS.length],
                 items: readItems(state, this.config?.attribute),
             };
@@ -381,7 +384,7 @@ export class FeedsCard extends LitElement {
         // Set empty or to spaces, the way to have none in the editor, the card has no title, and what is new takes its
         // place beside the icon.
         const untitled = typeof this.config.title === "string" && this.config.title.trim() === "";
-        const title = this.config.title ?? this.text("common.title");
+        const title = this.config.title ?? (this.single() ? this.feeds[0].name : this.text("common.title"));
         if (trouble) {
             return html`<ha-card style=${this.cardStyle()} class=${this.cardClass()}>
                 ${untitled ? this.statusHeader(undefined) : this.header(title, undefined, undefined)}${trouble}
@@ -391,16 +394,29 @@ export class FeedsCard extends LitElement {
         const fresh = this.unseen.filter((u) => !u.seen).length;
         const count = fresh === 1 ? this.text("common.unseen_one") : this.text("common.unseen", { n: fresh });
         const quiet = this.unseen.length === 0 ? this.nothingNew() : undefined;
-        const list = ["list", this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
+        const single = this.single();
+        const list = ["list", single || this.config.group_look === "plain" ? "plain" : "panels", `by-${this.scrollMode()}`];
         if (this.scrollMode() === "list") {
             list.push("look-scroll");
         }
+        if (single) {
+            list.push("single");
+        }
+        const markAll = single && fresh > 0;
         return html`
             <ha-card style=${this.cardStyle()} class=${this.cardClass()} @transitionend=${this.slid}>
-                ${untitled ? this.statusHeader(fresh > 0 ? count : quiet) : this.header(title, fresh > 0 ? count : undefined, quiet)}
+                ${
+                    untitled
+                        ? this.statusHeader(fresh > 0 ? count : quiet, markAll)
+                        : this.header(title, fresh > 0 ? count : undefined, quiet, markAll)
+                }
                 <div class=${list.join(" ")}>
-                    ${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : nothing}
-                    ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}
+                    ${
+                        single
+                            ? this.singleFeed(this.feeds[0])
+                            : html`${this.unseen.length > 0 ? this.unseenSection(open === UNSEEN) : nothing}
+                              ${this.feeds.map((feed) => this.feedSection(feed, open === feed.entity))}`
+                    }
                 </div>
             </ha-card>
         `;
@@ -447,24 +463,35 @@ export class FeedsCard extends LitElement {
         return this.config?.icon ? html`<span class="look-disc"><ha-icon icon=${this.config.icon}></ha-icon></span>` : nothing;
     }
 
-    /** The title with the count of new items beside it, and under it the line that says nothing is new. */
-    private header(title: string, count: string | undefined, quiet: string | undefined): TemplateResult {
+    private markAllButton(): TemplateResult {
+        const markAll = this.text("common.mark_all");
+        return html`<button class="tbtn mark-all" title=${markAll} aria-label=${markAll} @click=${this.markAll}>
+            <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
+        </button>`;
+    }
+
+    /**
+     * The title with the count of new items beside it, and under it the line that says nothing is new. An only feed's
+     * button to mark all read is here too, as it has no heading.
+     */
+    private header(title: string, count: string | undefined, quiet: string | undefined, markAll = false): TemplateResult {
         return html`<div class="look-header">
                 ${this.disc()}
                 <div class="look-title" title=${title}>${title}</div>
-                ${count ? html`<span class="pill">${count}</span>` : nothing}
+                ${count ? html`<span class="pill">${count}</span>` : nothing} ${markAll ? this.markAllButton() : nothing}
             </div>
             ${quiet ? html`<div class="look-sub" title=${quiet}>${quiet}</div>` : nothing}`;
     }
 
     /** With no title, what is new, or that nothing is, stands in its place. With neither and no icon there is no header. */
-    private statusHeader(status: string | undefined): TemplateResult | typeof nothing {
+    private statusHeader(status: string | undefined, markAll = false): TemplateResult | typeof nothing {
         if (!status && !this.config?.icon) {
             return nothing;
         }
         return html`<div class="look-header">
             ${this.disc()}
             <div class="look-title status" title=${status ?? ""}>${status ?? ""}</div>
+            ${markAll ? this.markAllButton() : nothing}
         </div>`;
     }
 
@@ -475,7 +502,6 @@ export class FeedsCard extends LitElement {
 
     private unseenSection(isOpen: boolean): TemplateResult {
         const label = this.text("common.unseen_section");
-        const markAll = this.text("common.mark_all");
         // The switch covers the whole heading and the button to mark all lies over it, as buttons don't nest, so the
         // chevron can stay at the heading's end as on the feeds'.
         return html`<div class="sect ${isOpen ? "open" : ""}">
@@ -488,9 +514,7 @@ export class FeedsCard extends LitElement {
                     @click=${() => this.switchTo(isOpen ? NONE : UNSEEN)}
                 ></button>
                 <span class="gh-name">${label}</span>
-                <button class="tbtn mark-all" title=${markAll} @click=${this.markAll}>
-                    <span class="mark-text">${markAll}</span><ha-icon icon="mdi:check-all"></ha-icon>
-                </button>
+                ${this.markAllButton()}
                 <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </div>
             ${this.fold(
@@ -499,7 +523,7 @@ export class FeedsCard extends LitElement {
                     repeat(
                         this.unseen,
                         (u) => `${u.feed.entity} ${u.item.key}`,
-                        (u, index) => this.itemRow(u.feed, u.item, { from: true, seen: u.seen, ruled: index > 0 }),
+                        (u, index) => this.itemRow(u.feed, u.item, { from: true, isNew: true, seen: u.seen, ruled: index > 0 }),
                     ),
                 ),
             )}
@@ -519,19 +543,11 @@ export class FeedsCard extends LitElement {
         const unseenKeys = new Set(own.map((u) => u.item.key));
         const fresh = own.filter((u) => !u.seen).length;
         const items = (feed.items ?? []).filter((item) => !unseenKeys.has(item.key));
-        const limit = this.config?.items ?? DEFAULT_ITEMS;
-        const all = this.showAll.has(feed.entity);
         const count = !feed.items
             ? this.text(this.hass?.states[feed.entity] ? "common.unavailable" : "common.not_found")
             : fresh > 0
               ? this.text("common.count_unseen", { n: items.length, unseen: fresh })
               : String(items.length);
-        const rows = (shown: Item[], first: boolean) =>
-            repeat(
-                shown,
-                (item) => item.key,
-                (item, index) => this.itemRow(feed, item, { from: false, seen: true, ruled: !first || index > 0 }),
-            );
         return html`<div class="sect ${isOpen ? "open" : ""}" style="--fc: ${feed.color}">
             <button class="gh" aria-expanded=${isOpen ? "true" : "false"} @click=${() => this.switchTo(isOpen ? NONE : feed.entity)}>
                 <span class="dot"></span>
@@ -539,35 +555,60 @@ export class FeedsCard extends LitElement {
                 <span class="count">${count}</span>
                 <span class="chev-end"><ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></span>
             </button>
-            ${this.fold(
-                isOpen,
-                this.body(
-                    items.length === 0
-                        ? this.emptyNote(feed, unseenKeys.size > 0)
-                        : html`${rows(items.slice(0, limit), true)}
-                          ${
-                              items.length > limit
-                                  ? html`${this.fold(all, html`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
-                                        <button
-                                            class="more"
-                                            aria-expanded=${all ? "true" : "false"}
-                                            @click=${() => this.toggleAll(feed.entity)}
-                                        >
-                                            ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
-                                        </button>`
-                                  : nothing
-                          }`,
-                ),
-            )}
+            ${this.fold(isOpen, this.body(items.length === 0 ? this.emptyNote(feed, unseenKeys.size > 0) : this.feedItems(feed, items)))}
         </div>`;
     }
 
-    private itemRow(feed: Feed, item: Item, { from, seen, ruled }: { from: boolean; seen: boolean; ruled: boolean }): TemplateResult {
-        const classes = ["item", from && "new", from && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
+    /** The only feed's items, every one of them, as there is no list of new items above. */
+    private singleFeed(feed: Feed): TemplateResult {
+        const items = feed.items ?? [];
+        return html`<div class="sect open" style="--fc: ${feed.color}">
+            ${items.length === 0 ? this.emptyNote(feed, false) : this.feedItems(feed, items)}
+        </div>`;
+    }
+
+    /** A feed's items up to the limit, and the rest behind a line under them. A new item is never among the rest. */
+    private feedItems(feed: Feed, items: Item[]): TemplateResult {
+        const unseen = new Map(this.unseen.filter((u) => u.feed === feed).map((u) => [u.item.key, u]));
+        const limit = Math.max(
+            this.config?.items ?? DEFAULT_ITEMS,
+            items.reduce((last, item, index) => (unseen.has(item.key) ? index + 1 : last), 0),
+        );
+        const all = this.showAll.has(feed.entity);
+        const rows = (shown: Item[], first: boolean) =>
+            repeat(
+                shown,
+                (item) => item.key,
+                (item, index) =>
+                    this.itemRow(feed, item, {
+                        from: false,
+                        isNew: unseen.has(item.key),
+                        seen: unseen.get(item.key)?.seen ?? true,
+                        ruled: !first || index > 0,
+                    }),
+            );
+        return html`${rows(items.slice(0, limit), true)}
+        ${
+            items.length > limit
+                ? html`${this.fold(all, html`<div class="rest">${rows(items.slice(limit), false)}</div>`, "rest-fold")}
+                      <button class="more" aria-expanded=${all ? "true" : "false"} @click=${() => this.toggleAll(feed.entity)}>
+                          ${all ? this.text("common.less") : this.text("common.more", { n: items.length - limit })}
+                      </button>`
+                : nothing
+        }`;
+    }
+
+    /** An item. `from` names its feed, for the list that mixes them. */
+    private itemRow(
+        feed: Feed,
+        item: Item,
+        { from, isNew, seen, ruled }: { from: boolean; isNew: boolean; seen: boolean; ruled: boolean },
+    ): TemplateResult {
+        const classes = ["item", isNew && "new", isNew && seen && "seen", ruled && "ruled"].filter(Boolean).join(" ");
         const open = this.text("common.open_link");
         const read = this.text("common.mark_read");
-        // The button that marks an item read is only on the list of new items, when they are marked by hand.
-        const marks = from && this.mode() === "manual";
+        // The button that marks an item read is only on a new item, when they are marked by hand.
+        const marks = isNew && this.mode() === "manual";
         return html`<div class=${classes} style="--fc: ${feed.color}" data-feed=${feed.entity} data-key=${item.key}>
             ${this.badge(item.time)}
             <div class="tx">
@@ -1025,6 +1066,15 @@ export class FeedsCard extends LitElement {
                     border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
                 }
 
+                /* An only feed has no heading, so its items start at the list's top. */
+                .single > .sect {
+                    padding: 0;
+                }
+
+                .single.look-scroll::-webkit-scrollbar-track {
+                    margin-block: 7px;
+                }
+
                 .gh {
                     flex: none;
                     position: relative;
@@ -1100,6 +1150,15 @@ export class FeedsCard extends LitElement {
 
                 .tbtn ha-icon {
                     display: none;
+                }
+
+                /* In the header the title and the count need the room sooner. */
+                .narrow .look-header .mark-text {
+                    display: none;
+                }
+
+                .narrow .look-header .tbtn ha-icon {
+                    display: flex;
                 }
 
                 /* 300 px of card, less its narrow padding and border. */

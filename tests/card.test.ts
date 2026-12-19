@@ -763,6 +763,7 @@ describe("a title longer than two lines", () => {
         };
         await measured();
         return {
+            element,
             shown: () => [...root(element).querySelectorAll<HTMLElement>(".ti")],
             chevrons: () => [...root(element).querySelectorAll<HTMLElement>("button.title-chev")],
             measured,
@@ -790,6 +791,23 @@ describe("a title longer than two lines", () => {
         await measured();
         expect(long.classList.contains("clamp")).toBe(true);
         expect(chevrons()).toEqual([chevron]);
+    });
+
+    it("keeps the chevron's room on every item only while a title is cut", async () => {
+        const rooms = (element: HTMLElement) => element.shadowRoot!.querySelectorAll(".title-chev").length;
+        const cut = await titles();
+        expect(cut.chevrons()).toHaveLength(1);
+        expect(rooms(cut.element)).toBe(2);
+
+        const SHORT = feed("sensor.warnings", "Warnings", [
+            ["short", "2026-10-02T09:00:00Z"],
+            ["brief", "2026-10-01T09:00:00Z"],
+        ]);
+        const whole = await card(fakeHass([SHORT]).hass, { entities: ["sensor.warnings"] });
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await settle(whole);
+        expect(whole.shadowRoot!.querySelectorAll(".ti")).toHaveLength(2);
+        expect(rooms(whole)).toBe(0);
     });
 
     it("is whole and opens nothing with titles: full", async () => {

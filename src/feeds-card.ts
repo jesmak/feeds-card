@@ -700,9 +700,12 @@ export class FeedsCard extends LitElement {
         </div>`;
     }
 
-    /** The button that opens a cut title. Its room is kept on every item, so a title's width never depends on it. */
+    /**
+     * The button that opens a cut title. While any title is cut, its room is kept on every item, so the titles line up and
+     * one being cut doesn't move the others. With none cut, the items keep that room for their text.
+     */
     private titleChevron(item: Item, key: string): TemplateResult | typeof nothing {
-        if (this.config?.titles === "full") {
+        if (this.config?.titles === "full" || this.cutTitles.size === 0) {
             return nothing;
         }
         if (!this.cutTitles.has(key)) {

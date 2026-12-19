@@ -22,6 +22,8 @@ export interface HomeAssistant {
     /** `time_zone` is the user's choice between the browser's zone and the server's. */
     locale?: { language?: string; time_zone?: "local" | "server" };
     config?: { time_zone?: string };
+    /** The entity registry, a new object whenever it changes. */
+    entities?: Record<string, unknown>;
     connection?: Connection;
     callWS?<T>(message: Record<string, unknown>): Promise<T>;
     formatEntityName?(state: HassEntity, parts: NamePart[]): string;

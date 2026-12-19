@@ -31,7 +31,7 @@ const DEFAULTS: Record<string, unknown> = {
 };
 
 /** The title and the feeds. A field inside the object selector takes its helper from `description`, as ha-form's computeHelper doesn't reach it. */
-function feedsSchema(hass: HomeAssistant, attribute: string, text: (key: string) => string) {
+function feedsSchema(sensors: string[], text: (key: string) => string) {
     return [
         { name: "title", selector: { text: {} } },
         { name: "icon", selector: { icon: {} } },
@@ -47,7 +47,7 @@ function feedsSchema(hass: HomeAssistant, attribute: string, text: (key: string)
                         entity: {
                             label: text("editor.entity"),
                             required: true,
-                            selector: { entity: { include_entities: feedSensors(hass, attribute) } },
+                            selector: { entity: { include_entities: sensors } },
                         },
                         name: { label: text("editor.name"), description: text("editor.name_helper"), selector: { text: {} } },
                         color: { label: text("editor.color"), selector: { ui_color: {} } },
@@ -111,9 +111,24 @@ export function configFromForm(value: FeedsCardConfig): FeedsCardConfig {
 export class FeedsCardEditor extends LitElement {
     @property({ attribute: false }) public hass?: HomeAssistant;
     @state() private config: FeedsCardConfig = { type: "custom:feeds-card", entities: [] };
+    private sensors?: { entities: HomeAssistant["entities"]; attribute: string; ids: string[] };
 
     public setConfig(config: FeedsCardConfig): void {
         this.config = { ...config };
+    }
+
+    /**
+     * The sensors with feed entries, looked up again only when the entity registry or the attribute changes, not on every
+     * state change.
+     */
+    private feedSensors(hass: HomeAssistant): string[] {
+        const attribute = this.config.attribute || "entries";
+        let sensors = this.sensors;
+        if (!sensors || sensors.entities !== hass.entities || sensors.attribute !== attribute) {
+            sensors = { entities: hass.entities, attribute, ids: feedSensors(hass, attribute) };
+            this.sensors = sensors;
+        }
+        return sensors.ids;
     }
 
     protected render(): TemplateResult | typeof nothing {
@@ -125,7 +140,7 @@ export class FeedsCardEditor extends LitElement {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${feedsSchema(this.hass, this.config.attribute || "entries", (key) => this.text(key))}
+                .schema=${feedsSchema(this.feedSensors(this.hass), (key) => this.text(key))}
                 .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}

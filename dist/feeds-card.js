@@ -1117,7 +1117,7 @@ var DEFAULTS = {
   scroll: "section",
   list_rows: DEFAULT_LIST_ROWS
 };
-function feedsSchema(hass, attribute, text2) {
+function feedsSchema(sensors, text2) {
   return [
     { name: "title", selector: { text: {} } },
     { name: "icon", selector: { icon: {} } },
@@ -1133,7 +1133,7 @@ function feedsSchema(hass, attribute, text2) {
             entity: {
               label: text2("editor.entity"),
               required: true,
-              selector: { entity: { include_entities: feedSensors(hass, attribute) } }
+              selector: { entity: { include_entities: sensors } }
             },
             name: { label: text2("editor.name"), description: text2("editor.name_helper"), selector: { text: {} } },
             color: { label: text2("editor.color"), selector: { ui_color: {} } }
@@ -1192,6 +1192,19 @@ var FeedsCardEditor = class extends i4 {
   setConfig(config) {
     this.config = { ...config };
   }
+  /**
+   * The sensors with feed entries, looked up again only when the entity registry or the attribute changes, not on every
+   * state change.
+   */
+  feedSensors(hass) {
+    const attribute = this.config.attribute || "entries";
+    let sensors = this.sensors;
+    if (!sensors || sensors.entities !== hass.entities || sensors.attribute !== attribute) {
+      sensors = { entities: hass.entities, attribute, ids: feedSensors(hass, attribute) };
+      this.sensors = sensors;
+    }
+    return sensors.ids;
+  }
   render() {
     if (!this.hass) {
       return A;
@@ -1201,7 +1214,7 @@ var FeedsCardEditor = class extends i4 {
             <ha-form
                 .hass=${this.hass}
                 .data=${data}
-                .schema=${feedsSchema(this.hass, this.config.attribute || "entries", (key) => this.text(key))}
+                .schema=${feedsSchema(this.feedSensors(this.hass), (key) => this.text(key))}
                 .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
                 @value-changed=${this.valueChanged}
@@ -1948,6 +1961,7 @@ var FeedsCard = class extends i4 {
     this.loaded.clear();
     this.open = void 0;
     this.resizes = new ResizeObserver(() => this.measureSoon());
+    this.watchYear();
     if (this.hasUpdated) {
       this.requestUpdate();
     }
@@ -1960,10 +1974,26 @@ var FeedsCard = class extends i4 {
     this.seenTimers.forEach((timer) => window.clearTimeout(timer));
     this.seenTimers.clear();
     window.clearTimeout(this.slideTimer);
+    window.clearInterval(this.yearTimer);
     this.sliding = false;
     this.resizes?.disconnect();
     this.observing = false;
     cancelAnimationFrame(this.frame ?? 0);
+  }
+  /** Last year's entries get their year when the year changes, with no change in any feed, so the card is drawn again then. */
+  watchYear() {
+    window.clearInterval(this.yearTimer);
+    let year = this.thisYear();
+    this.yearTimer = window.setInterval(() => {
+      const now = this.thisYear();
+      if (now !== year) {
+        year = now;
+        this.requestUpdate();
+      }
+    }, 6e4);
+  }
+  thisYear() {
+    return this.format({ year: "numeric" }, Date.now());
   }
   shouldUpdate(changed) {
     if (!this.config || !this.observing || !changed.has("hass") || changed.size > 1) {
@@ -2343,12 +2373,12 @@ var FeedsCard = class extends i4 {
     if (time === void 0) {
       return b2`<div class="badge"><div class="day">–</div></div>`;
     }
-    const part = (options, date = time) => this.format(options, date);
+    const part = (options) => this.format(options, time);
     const year = part({ year: "numeric" });
     return b2`<div class="badge" title=${this.longDate(time)}>
             <div class="day">${part({ day: "numeric" })}</div>
             <div class="month">${part({ month: "short" })}</div>
-            ${year === part({ year: "numeric" }, Date.now()) ? A : b2`<div class="year">${year}</div>`}
+            ${year === this.thisYear() ? A : b2`<div class="year">${year}</div>`}
         </div>`;
   }
   shortDate(time) {

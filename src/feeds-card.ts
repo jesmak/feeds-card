@@ -132,6 +132,7 @@ export class FeedsCard extends LitElement {
     private observing = false;
     private frame?: number;
     private slideTimer?: number;
+    private yearTimer?: number;
 
     constructor() {
         super();
@@ -250,6 +251,7 @@ export class FeedsCard extends LitElement {
         this.loaded.clear();
         this.open = undefined;
         this.resizes = new ResizeObserver(() => this.measureSoon());
+        this.watchYear();
         if (this.hasUpdated) {
             this.requestUpdate();
         }
@@ -263,10 +265,29 @@ export class FeedsCard extends LitElement {
         this.seenTimers.forEach((timer) => window.clearTimeout(timer));
         this.seenTimers.clear();
         window.clearTimeout(this.slideTimer);
+        window.clearInterval(this.yearTimer);
         this.sliding = false;
         this.resizes?.disconnect();
         this.observing = false;
         cancelAnimationFrame(this.frame ?? 0);
+    }
+
+    /** Last year's entries get their year when the year changes, with no change in any feed, so the card is drawn again then. */
+    private watchYear(): void {
+        window.clearInterval(this.yearTimer);
+        let year = this.thisYear();
+        // Asked once a minute, which holds in every time zone, where a timer set for midnight doesn't.
+        this.yearTimer = window.setInterval(() => {
+            const now = this.thisYear();
+            if (now !== year) {
+                year = now;
+                this.requestUpdate();
+            }
+        }, 60_000);
+    }
+
+    private thisYear(): string {
+        return this.format({ year: "numeric" }, Date.now());
     }
 
     protected shouldUpdate(changed: PropertyValues): boolean {
@@ -726,12 +747,12 @@ export class FeedsCard extends LitElement {
         if (time === undefined) {
             return html`<div class="badge"><div class="day">–</div></div>`;
         }
-        const part = (options: Intl.DateTimeFormatOptions, date = time) => this.format(options, date);
+        const part = (options: Intl.DateTimeFormatOptions) => this.format(options, time);
         const year = part({ year: "numeric" });
         return html`<div class="badge" title=${this.longDate(time)}>
             <div class="day">${part({ day: "numeric" })}</div>
             <div class="month">${part({ month: "short" })}</div>
-            ${year === part({ year: "numeric" }, Date.now()) ? nothing : html`<div class="year">${year}</div>`}
+            ${year === this.thisYear() ? nothing : html`<div class="year">${year}</div>`}
         </div>`;
     }
 

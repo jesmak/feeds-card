@@ -64,4 +64,35 @@ describe("the editor's form", () => {
         expect(names(two)).toEqual(expect.arrayContaining(["group_look", "scroll"]));
         expect(titleHelper(two)).toContain("the title shown is Feeds.");
     });
+
+    it("offers the sensors with entries, looked up again when the registry or the attribute changes", async () => {
+        const element = document.createElement("feeds-card-editor") as FeedsCardEditor;
+        element.setConfig({ type: "custom:feeds-card", entities: [] });
+        const sensor = (id: string, attributes: Record<string, unknown>) => ({ entity_id: id, state: "1", last_changed: "", attributes });
+        const news = sensor("sensor.news", { entries: [] });
+        const both = { "sensor.news": news, "sensor.blog": sensor("sensor.blog", { entries: [] }) };
+        const hass = (states: Record<string, unknown>, entities: object) =>
+            ({ language: "en", states, entities }) as unknown as HomeAssistant;
+        const offered = async () => {
+            await element.updateComplete;
+            const form = element.shadowRoot!.querySelector("ha-form") as unknown as { schema: Array<{ name: string; selector?: unknown }> };
+            const feeds = form.schema.find((entry) => entry.name === "entities")?.selector as {
+                object: { fields: { entity: { selector: { entity: { include_entities: string[] } } } } };
+            };
+            return feeds.object.fields.entity.selector.entity.include_entities;
+        };
+        const registry = {};
+        element.hass = hass({ "sensor.news": news }, registry);
+        document.body.append(element);
+        expect(await offered()).toEqual(["sensor.news"]);
+        element.hass = hass(both, registry);
+        expect(await offered()).toEqual(["sensor.news"]);
+        const added = {};
+        element.hass = hass(both, added);
+        expect(await offered()).toEqual(["sensor.blog", "sensor.news"]);
+        element.setConfig({ type: "custom:feeds-card", entities: [], attribute: "items" });
+        element.hass = hass({ ...both, "sensor.blog": sensor("sensor.blog", { items: [] }) }, added);
+        expect(await offered()).toEqual(["sensor.blog"]);
+        element.remove();
+    });
 });

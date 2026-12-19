@@ -192,6 +192,20 @@ describe("the unseen list", () => {
         const years = [...root(element).querySelectorAll(".sect.open .item")].map((i) => i.querySelector(".year")?.textContent ?? "");
         expect(years).toEqual(["", "", "", "", "2025"]);
     });
+
+    it("gives this year's items their year once the year changes, with no change in the feeds", async () => {
+        const { hass } = fakeHass([WARNINGS, BULLETINS], {
+            [`${STORE_PREFIX}sensor.bulletins`]: [],
+            [`${STORE_PREFIX}sensor.warnings`]: [],
+        });
+        vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 21, 59), toFake: ["Date", "setInterval", "clearInterval"] });
+        const element = await card({ ...hass, locale: { ...hass.locale, time_zone: "server" }, config: { time_zone: "Europe/Helsinki" } });
+        const years = () => [...root(element).querySelectorAll(".sect.open .item")].map((i) => i.querySelector(".year")?.textContent ?? "");
+        expect(years()).toEqual(["", "", "", "", "2025"]);
+        vi.advanceTimersByTime(60_000);
+        await element.updateComplete;
+        expect(years()).toEqual(["2026", "2026", "2026", "2026", "2025"]);
+    });
 });
 
 describe("one section open at a time", () => {
